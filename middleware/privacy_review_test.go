@@ -93,6 +93,8 @@ func TestPrivacyRejectsUnprotectableChatBeforeRelay(t *testing.T) {
 		status            int
 	}{
 		{"short credential", `{"messages":[{"content":"password=abc"}]}`, "application/json", 400},
+		{"spoken short password", `{"input":"my password is abc"}`, "application/json", 400},
+		{"quoted punctuation", `{"input":"password is '!!!!'"}`, "application/json", 400},
 		{"symbol credential", `{"input":[{"type":"function_call","arguments":"{\"password\":\"!@#\"}"}]}`, "application/json", 400},
 		{"numeric PIN", `{"input":[{"type":"function_call","arguments":"{\"pin\":246810}"}]}`, "application/json", 400},
 		{"unreadable chat", `{"input":`, "application/json", 400},

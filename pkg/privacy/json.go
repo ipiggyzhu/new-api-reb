@@ -33,6 +33,9 @@ var (
 	// Without a separator the neighbour is usually prose: "my password is
 	// hunter2" and "登录密码 Abc123" versus "password is required".
 	credentialMention = regexp.MustCompile(`(?i)(?:` + credentialWords + `\s+(?:is|are|was)\s*[:：]?\s+` + writtenValue + `|(?:` + chineseCredentialWords + `)\s*` + asciiValue + `)`)
+	// A possessive or quoted English declaration gives a stronger signal
+	// than the unqualified "password is required" common in tool docs.
+	credentialDeclaration = regexp.MustCompile(`(?i)(?:\b(?:my|our)\s+` + credentialWords + `\s+(?:is|was)\s*[:：]?\s+` + writtenValue + `|\b` + credentialWords + `\s+(?:is|was)\s*[:：]?\s+(?:` + quotedValue + `))`)
 	// Client programs that take the credential glued to, or right after, a flag.
 	commandLineCredential = regexp.MustCompile(`\b(?:(?i:mysql\w*|mariadb[\w-]*|mycli)\b[^\r\n|;&]*?\s-p|(?i:sshpass)\b[^\r\n|;&]*?\s-p\s*|(?i:redis-cli)\b[^\r\n|;&]*?\s(?:-a|--pass)\s+|(?i:curl)\b[^\r\n|;&]*?\s(?:-u|--user)[\s=]+["']?[^\s:"']+:)` + shellValue)
 	asciiAlphanumeric     = regexp.MustCompile(`[A-Za-z0-9]`)
@@ -224,15 +227,17 @@ func (s *Session) discover(field jsonField, value string, options Options) (stri
 		}
 	}
 	for _, rule := range []struct {
-		pattern *regexp.Regexp
-		accept  func(string) bool
+		pattern  *regexp.Regexp
+		accept   func(string) bool
+		explicit bool
 	}{
-		{credentialAssignment, nil},
-		{bearerPattern, nil},
-		{urlPasswordPattern, nil},
-		{commandLineCredential, nil},
-		{credentialStatement, asciiAlphanumeric.MatchString},
-		{credentialMention, plausibleSecret},
+		{credentialAssignment, nil, true},
+		{bearerPattern, nil, true},
+		{urlPasswordPattern, nil, true},
+		{commandLineCredential, nil, false},
+		{credentialStatement, asciiAlphanumeric.MatchString, true},
+		{credentialDeclaration, plausibleSecret, true},
+		{credentialMention, plausibleSecret, false},
 	} {
 		for _, match := range rule.pattern.FindAllStringSubmatch(value, -1) {
 			for _, capture := range match[1:] {
@@ -245,7 +250,7 @@ func (s *Session) discover(field jsonField, value string, options Options) (stri
 				// Explicit assignments identify a credential even when it is
 				// too short to replace throughout a conversation. Fail before
 				// forwarding it; keep heuristic command/prose matches permissive.
-				if (rule.pattern == credentialAssignment || rule.pattern == credentialStatement || rule.pattern == urlPasswordPattern || rule.pattern == bearerPattern) && !plausibleStoredValue(capture) {
+				if (rule.explicit || rule.pattern == commandLineCredential && capture != "/") && !plausibleStoredValue(bare) {
 					return "", ErrCredential
 				}
 				if rule.accept != nil && !rule.accept(bare) {
