@@ -246,8 +246,6 @@ func TestPrivacySiteWideSwitchLetsUninspectableRequestsThrough(t *testing.T) {
 		upgrade                         bool
 	}{
 		{"upload", http.MethodPost, "/v1/images/edits", "multipart/form-data; boundary=fixture", "--fixture\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\npassword=fixture-pass\r\n--fixture--\r\n", false},
-		{"malformed JSON", http.MethodPost, "/v1/chat/completions", "application/json", `{"messages":`, false},
-		{"body over the text limit", http.MethodPost, "/v1/chat/completions", "application/json", `{"messages":[{"role":"user","content":"` + strings.Repeat("A", privacyBodyLimit) + `"}]}`, false},
 		{"websocket", http.MethodGet, "/v1/realtime", "", "", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

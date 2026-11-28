@@ -25,6 +25,17 @@ For commercial licensing, please contact support@quantumnous.com
 
 export const THEME_PRESETS = [
   {
+    // Forest Mist — Mist Green (#DDE7DF), Bright Green (#30BD19), and
+    // Forest Green (#1B412D).
+    value: 'forest-mist',
+    name: 'Forest Mist',
+    swatches: [
+      'oklch(0.919 0.016 151)',
+      'oklch(0.698 0.223 141.5)',
+      'oklch(0.341 0.057 158)',
+    ],
+  },
+  {
     // Aurum — the shipped identity. Gold (#D4AF37) over a near-black canvas
     // (#0A0A0B); both swatches preview the two poles of that pairing.
     value: 'default',
@@ -90,7 +101,7 @@ export type ContentLayout = 'full' | 'centered'
  * Font axis for the theme.
  *
  * - `default` — resolve at runtime from the active preset
- *   (see `PRESET_DEFAULT_FONT`). The shipped `anthropic` preset resolves
+ *   (see `PRESET_DEFAULT_FONT`). The `anthropic` preset resolves
  *   to serif; other named color presets fall back to sans unless they
  *   list a different choice. Mirrors how
  *   `radius: 'default'` defers to a per-preset hint.
@@ -118,7 +129,7 @@ export type ThemeCustomization = {
 }
 
 export const DEFAULT_THEME_CUSTOMIZATION: ThemeCustomization = {
-  preset: 'anthropic',
+  preset: 'forest-mist',
   font: 'default',
   radius: 'default',
   scale: 'default',

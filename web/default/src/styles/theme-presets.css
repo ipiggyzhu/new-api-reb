@@ -406,7 +406,9 @@ For commercial licensing, please contact support@quantumnous.com
 /* Overview accents mirror the public blue/cyan/violet palette by default.
  * Named presets map those slots to their own chart palette so the overview
  * stays coherent with the user's selected theme. */
-[data-theme-preset]:not([data-theme-preset='default']) {
+[data-theme-preset]:not([data-theme-preset='forest-mist']):not(
+  [data-theme-preset='default']
+) {
   --overview-accent-1: var(--chart-1);
   --overview-accent-2: var(--chart-2);
   --overview-accent-3: var(--chart-3);
@@ -435,9 +437,9 @@ For commercial licensing, please contact support@quantumnous.com
  * Surfaces also need to sit ABOVE the canvas here: on a dark theme a surface
  * reads as elevated by getting lighter, which is why `--card` mixes in a
  * little `--foreground` alongside the accent. */
-[data-theme-preset]:not([data-theme-preset='default']):not(
-  [data-theme-preset='anthropic']
-):not([data-theme-preset='simple-large']) {
+[data-theme-preset]:not([data-theme-preset='forest-mist']):not(
+  [data-theme-preset='default']
+):not([data-theme-preset='anthropic']):not([data-theme-preset='simple-large']) {
   --card: color-mix(
     in oklch,
     var(--foreground) 5%,
@@ -472,9 +474,11 @@ For commercial licensing, please contact support@quantumnous.com
   --neutral: var(--muted-foreground);
 }
 .dark
-  [data-theme-preset]:not([data-theme-preset='default']):not(
-    [data-theme-preset='anthropic']
-  ):not([data-theme-preset='simple-large']) {
+  [data-theme-preset]:not([data-theme-preset='forest-mist']):not(
+    [data-theme-preset='default']
+  ):not([data-theme-preset='anthropic']):not(
+    [data-theme-preset='simple-large']
+  ) {
   --card: color-mix(in oklch, var(--primary) 8%, var(--background));
   --popover: color-mix(in oklch, var(--primary) 12%, var(--background));
   --muted: color-mix(in oklch, var(--primary) 12%, var(--background));
@@ -632,15 +636,137 @@ For commercial licensing, please contact support@quantumnous.com
   --skeleton-highlight: oklch(0.41 0.004 60);
 }
 
-/* ── Font axis ────────────────────────────────────────────────────────────
- * Mirrors how `data-theme-radius` overrides a preset's default radius:
- * presets may set `--font-body` (Anthropic → serif), and the user's
- * explicit Font choice wins because these blocks sit AFTER preset blocks.
- *
- * The provider resolves `font: 'default'` → `'sans' | 'serif'` against the
- * active preset before writing the attribute, so the DOM always carries a
- * concrete value and CSS only needs the simple `[data-theme-font='serif']`
- * selector below (no `:not()`, no per-preset branches). */
+[data-theme-preset='forest-mist'] {
+  /* ── Forest & Mist Green (light) ──────────────────────────────────────
+   * Built strictly around the three signature swatches:
+   *   - Mist Green   (#DDE7DF ≈ oklch(0.919 0.016 151)) — canvas & soft tiles
+   *   - Forest Green (#1B412D ≈ oklch(0.341 0.057 158)) — sidebar, dark panels & ink
+   *   - Bright Green (#30BD19 ≈ oklch(0.698 0.223 141.5)) — CTAs, active highlights & charts
+   *
+   * `--primary` drops in lightness to L≈0.495 in light mode so small text
+   * links and inline highlights keep WCAG AA (>=4.5:1) contrast on Mist Green
+   * and white cards, while `--bright-green` (#30BD19) drives primary CTA
+   * buttons, sidebar active accents, focus rings, and primary chart series. */
+  --background: oklch(0.919 0.016 151); /* #DDE7DF Mist Green */
+  --foreground: oklch(0.26 0.048 158); /* deep Forest Green ink */
+  --card: oklch(0.985 0.005 151);
+  --card-foreground: oklch(0.24 0.045 158);
+  --popover: oklch(0.992 0.004 151);
+  --popover-foreground: oklch(0.24 0.045 158);
+  /* Accessible emerald in the #30BD19 hue family for text/links on Mist Green. */
+  --primary: oklch(0.45 0.155 144);
+  --primary-foreground: oklch(0.985 0.006 151);
+  --bright-green: oklch(0.698 0.223 141.5); /* #30BD19 Bright Green */
+  --bright-green-foreground: oklch(0.22 0.048 158);
+  --secondary: oklch(0.875 0.02 152);
+  --secondary-foreground: oklch(0.341 0.057 158); /* #1B412D Forest Green */
+  --muted: oklch(0.885 0.018 152);
+  --muted-foreground: oklch(0.415 0.042 156);
+  --accent-foreground: oklch(0.341 0.057 158);
+  --destructive: oklch(0.55 0.19 25);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.5 0.165 142);
+  --success-foreground: oklch(0.985 0.006 151);
+  --warning: oklch(0.62 0.145 75);
+  --warning-foreground: oklch(0.24 0.045 158);
+  --info: oklch(0.5 0.12 225);
+  --info-foreground: oklch(0.985 0 0);
+  --neutral: oklch(0.45 0.03 156);
+  --neutral-foreground: oklch(0.985 0.006 151);
+  --border: oklch(0.76 0.026 154);
+  --input: oklch(0.73 0.028 154);
+  --ring: oklch(0.698 0.223 141.5 / 60%);
+  /* Accent tokens used for KPI numerals, link hovers, and deep emphasis. */
+  --gold-pale: oklch(0.341 0.057 158); /* #1B412D Forest Green */
+  --gold-hover: oklch(0.43 0.145 144);
+  --gold-deep: oklch(0.341 0.057 158);
+  /* Chart ramp walks Bright Green (#30BD19) -> Forest Green (#1B412D) -> Mist tints. */
+  --chart-1: oklch(0.698 0.223 141.5); /* #30BD19 */
+  --chart-2: oklch(0.341 0.057 158); /* #1B412D */
+  --chart-3: oklch(0.56 0.16 146);
+  --chart-4: oklch(0.76 0.14 148);
+  --chart-5: oklch(0.62 0.035 154);
+  --overview-accent-1: oklch(0.698 0.223 141.5);
+  --overview-accent-2: oklch(0.341 0.057 158);
+  --overview-accent-3: oklch(0.52 0.155 145);
+  /* Forest Green (#1B412D) sidebar paired with Mist Green (#DDE7DF) ink
+   * and Bright Green (#30BD19) active indicators. */
+  --sidebar: oklch(0.341 0.057 158); /* #1B412D Forest Green */
+  --sidebar-foreground: oklch(0.919 0.016 151); /* #DDE7DF Mist Green */
+  --sidebar-primary: oklch(0.698 0.223 141.5); /* #30BD19 Bright Green */
+  --sidebar-primary-foreground: oklch(0.22 0.048 158);
+  --sidebar-accent-foreground: oklch(0.975 0.008 151);
+  --sidebar-border: oklch(0.46 0.045 156 / 55%);
+  --sidebar-ring: oklch(0.698 0.223 141.5 / 70%);
+  --skeleton-base: oklch(0.875 0.018 151);
+  --skeleton-highlight: oklch(0.945 0.01 151);
+  /* Mix ratios for the derived surface tokens declared on `body` below. */
+  --table-header-mix: 4%;
+  --table-header-hover-mix: 6.5%;
+  --table-disabled-mix: 3.5%;
+  --table-disabled-hover-mix: 5%;
+  --table-disabled-border-mix: 16%;
+}
+
+.dark [data-theme-preset='forest-mist'] {
+  /* Forest Night (dark) — deep forest canvas with Mist Green (#DDE7DF) ink,
+   * Forest Green (#1B412D) elevated/sidebar surfaces, and Bright Green (#30BD19). */
+  --background: oklch(0.175 0.024 158);
+  --foreground: oklch(0.919 0.016 151); /* #DDE7DF Mist Green */
+  --card: oklch(0.225 0.032 158);
+  --card-foreground: oklch(0.94 0.012 151);
+  --popover: oklch(0.25 0.036 158);
+  --popover-foreground: oklch(0.94 0.012 151);
+  --primary: oklch(0.698 0.223 141.5); /* #30BD19 Bright Green */
+  --primary-foreground: oklch(0.2 0.042 158);
+  --bright-green: oklch(0.698 0.223 141.5);
+  --bright-green-foreground: oklch(0.2 0.042 158);
+  --secondary: oklch(0.28 0.044 158);
+  --secondary-foreground: oklch(0.919 0.016 151);
+  --muted: oklch(0.265 0.038 158);
+  --muted-foreground: oklch(0.75 0.025 152);
+  --accent-foreground: oklch(0.88 0.12 143);
+  --destructive: oklch(0.64 0.19 24);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.698 0.223 141.5);
+  --success-foreground: oklch(0.2 0.042 158);
+  --warning: oklch(0.77 0.14 75);
+  --warning-foreground: oklch(0.18 0.03 158);
+  --info: oklch(0.7 0.13 230);
+  --info-foreground: oklch(0.18 0.03 158);
+  --neutral: oklch(0.72 0.025 152);
+  --neutral-foreground: oklch(0.18 0.03 158);
+  --border: oklch(0.341 0.057 158 / 70%); /* #1B412D Forest Green border */
+  --input: oklch(0.38 0.055 158 / 75%);
+  --ring: oklch(0.698 0.223 141.5 / 70%);
+  --gold-pale: oklch(0.919 0.016 151); /* #DDE7DF Mist Green */
+  --gold-hover: oklch(0.77 0.21 141.5);
+  --gold-deep: oklch(0.341 0.057 158);
+  --chart-1: oklch(0.698 0.223 141.5); /* #30BD19 */
+  --chart-2: oklch(0.58 0.14 148);
+  --chart-3: oklch(0.919 0.016 151); /* #DDE7DF */
+  --chart-4: oklch(0.78 0.16 142);
+  --chart-5: oklch(0.65 0.04 154);
+  --overview-accent-1: oklch(0.698 0.223 141.5);
+  --overview-accent-2: oklch(0.58 0.14 148);
+  --overview-accent-3: oklch(0.919 0.016 151);
+  --sidebar: oklch(0.295 0.05 158); /* deep Forest Green shell */
+  --sidebar-foreground: oklch(0.919 0.016 151); /* #DDE7DF */
+  --sidebar-primary: oklch(0.698 0.223 141.5); /* #30BD19 */
+  --sidebar-primary-foreground: oklch(0.2 0.042 158);
+  --sidebar-accent-foreground: oklch(0.96 0.01 151);
+  --sidebar-border: oklch(0.42 0.05 156 / 55%);
+  --sidebar-ring: oklch(0.698 0.223 141.5 / 70%);
+  --skeleton-base: oklch(0.25 0.036 158);
+  --skeleton-highlight: oklch(0.341 0.057 158);
+  --table-header-mix: 5%;
+  --table-header-hover-mix: 8%;
+  --table-disabled-mix: 6%;
+  --table-disabled-hover-mix: 8.5%;
+  --table-disabled-border-mix: 22%;
+}
+
+/* ── Font axis ──────────────────────────────────────────────────────────── */
 [data-theme-font='sans'] {
   --font-body: var(--font-sans);
 }
@@ -648,26 +774,6 @@ For commercial licensing, please contact support@quantumnous.com
   --font-body: var(--font-serif);
 }
 
-/* ── Serif typography refinements ────────────────────────────────────────
- * When the body runs in serif, three things happen:
- *   1. Editorial OpenType features (kern/liga + tabular numerals so numeric
- *      columns stay grid-aligned even with proportional serif glyphs).
- *   2. Every UI surface inherits the editorial voice — buttons, inputs,
- *      tabs, sidebar, table headers, badges, pagination, popovers — all
- *      through Tailwind preflight's `button, input, ... { font: inherit }`
- *      rule plus natural HTML inheritance. We intentionally do NOT carry
- *      a per-slot opt-out list: it adds maintenance cost and only blunts
- *      the Anthropic editorial intent. Monospace contexts are excluded
- *      automatically because:
- *        - `<code>`, `<kbd>`, `<pre>`, `<samp>` are typed monospace by
- *          Tailwind preflight (specificity wins over body inheritance).
- *        - `.font-mono` and `.tabular-nums` utilities declare their own
- *          font-family / font-variant-numeric on the element itself.
- *   3. Headings adopt the Anthropic display setting (medium weight, slight
- *      negative tracking).
- *
- * All keyed off `[data-theme-font='serif']` so they apply to any preset
- * paired with the serif font — not just Anthropic. */
 [data-theme-font='serif'] {
   font-feature-settings:
     'kern' 1,
@@ -676,9 +782,6 @@ For commercial licensing, please contact support@quantumnous.com
     'tnum' 1;
 }
 
-/* Heading tuning — applies to <h*> tags and the shadcn title slots so
- * card/sheet/dialog titles read with the same authoritative voice as
- * page headers. */
 [data-theme-font='serif'] :is(h1, h2, h3, h4, h5, h6),
 [data-theme-font='serif'] [data-slot='sheet-title'],
 [data-theme-font='serif'] [data-slot='dialog-title'],
@@ -689,8 +792,6 @@ For commercial licensing, please contact support@quantumnous.com
   letter-spacing: -0.012em;
 }
 
-/* Larger displays earn tighter tracking, matching Copernicus/Tiempos
- * editorial display setting (~ -0.02em at 30px+). */
 [data-theme-font='serif'] h1,
 [data-theme-font='serif'] .text-3xl,
 [data-theme-font='serif'] .text-4xl,
@@ -749,10 +850,6 @@ For commercial licensing, please contact support@quantumnous.com
 }
 
 /* ── Content layout ───────────────────────────────────────────────────── */
-/* `centered` clamps inset content to a comfortable reading width on large screens.
- * Targets every direct child of <SidebarInset> so router outlet wrappers and
- * page content alike are centered. Only kicks in once the viewport exceeds the
- * clamp value. */
 @media (min-width: 1280px) {
   [data-theme-content-layout='centered'] [data-slot='sidebar-inset'] > * {
     max-width: var(--max-content-width, 1280px);

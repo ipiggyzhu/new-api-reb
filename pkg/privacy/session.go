@@ -32,6 +32,7 @@ var (
 	ErrLimit         = errors.New("privacy limits exceeded")
 	ErrSession       = errors.New("privacy session expired or unavailable; resend the full conversation without the session header")
 	ErrUnsupported   = errors.New("privacy supports text JSON requests only; opaque content requires local sanitization")
+	ErrCredential    = errors.New("a credential cannot be safely substituted; use a string of at least 4 bytes with a letter or digit, or supply it locally")
 	ErrDeclaredValue = errors.New("declared sensitive value cannot be safely protected; use at least 4 bytes including a Unicode letter or digit")
 )
 

@@ -26,6 +26,7 @@ const (
 
 var (
 	credentialLabel      = regexp.MustCompile(`(?i)(?:password|passwd|pwd|passphrase|secret|api[_-]?key|token|authorization|cookie|private[_-]?key)$`)
+	codeLabel            = regexp.MustCompile(`(?i)^(?:pin|otp|passcode|verification[_-]?code|one[_-]?time[_-]?(?:code|password)|验证码|驗證碼|密码|密碼|口令|密钥|密鑰|秘钥|令牌)$`)
 	credentialAssignment = regexp.MustCompile(`(?i)(?:` + credentialWords + `|` + chineseCredentialWords + `)["']?\s*[:=：]\s*` + writtenValue)
 	// "密码是 admin" names a value; "密码是什么" asks a question.
 	credentialStatement = regexp.MustCompile(`(?i)(?:` + credentialWords + `|` + chineseCredentialWords + `)\s*(?:是|为)\s*` + writtenValue)
@@ -189,13 +190,25 @@ func walkJSON(data []byte, field jsonField, depth int, fn func(jsonField, string
 		if common.Unmarshal(data, &raw) != nil {
 			return nil, errors.New("invalid privacy JSON")
 		}
+		if fn != nil && (data[0] == '-' || data[0] >= '0' && data[0] <= '9') && field.credential() {
+			field.number = true
+			if _, err := fn(field, string(data)); err != nil {
+				return nil, err
+			}
+		}
 		return data, nil
 	}
 }
 
+func (field jsonField) credential() bool {
+	return !field.structural() && (credentialLabel.MatchString(field.name) || codeLabel.MatchString(field.name))
+}
+
 func (s *Session) discover(field jsonField, value string, options Options) (string, error) {
-	key := field.name
-	if credentialLabel.MatchString(key) || key == "密码" || key == "密钥" || key == "口令" {
+	if field.credential() && value != "" {
+		if field.number || !plausibleStoredValue(value) {
+			return "", ErrCredential
+		}
 		if err := s.Add(value); err != nil {
 			return "", err
 		}
@@ -226,7 +239,16 @@ func (s *Session) discover(field jsonField, value string, options Options) (stri
 				// Sentence punctuation is not part of the value, and later
 				// repetitions (tool output, the next turn) come without it.
 				bare := strings.TrimRight(capture, ".!?)")
-				if capture == "" || rule.accept != nil && !rule.accept(bare) {
+				if capture == "" {
+					continue
+				}
+				// Explicit assignments identify a credential even when it is
+				// too short to replace throughout a conversation. Fail before
+				// forwarding it; keep heuristic command/prose matches permissive.
+				if (rule.pattern == credentialAssignment || rule.pattern == credentialStatement || rule.pattern == urlPasswordPattern || rule.pattern == bearerPattern) && !plausibleStoredValue(capture) {
+					return "", ErrCredential
+				}
+				if rule.accept != nil && !rule.accept(bare) {
 					continue
 				}
 				if err := s.Add(capture); err != nil {

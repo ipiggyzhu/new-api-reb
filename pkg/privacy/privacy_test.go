@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -297,7 +298,10 @@ func TestPrivacyFullStoreMakesRoomForNewSessions(t *testing.T) {
 func TestPrivacyOutboundBodyUnderSiteWideSwitch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	form := "--fixture\r\nContent-Disposition: form-data; name=\"prompt\"\r\n\r\nfixture-pass\r\n--fixture--\r\n"
-	oversized := `{"input":"fixture-pass ` + strings.Repeat("A", OutboundLimit) + `"}`
+	previous := constant.MaxRequestBodyMB
+	constant.MaxRequestBodyMB = 1
+	t.Cleanup(func() { constant.MaxRequestBodyMB = previous })
+	oversized := `{"input":"fixture-pass ` + strings.Repeat("A", 1<<20) + `"}`
 	for _, tc := range []struct {
 		name, body string
 		bestEffort bool
@@ -305,7 +309,7 @@ func TestPrivacyOutboundBodyUnderSiteWideSwitch(t *testing.T) {
 		wantErr    error
 	}{
 		{"converted form passes as built", form, true, form, nil},
-		{"oversized body passes as built", oversized, true, oversized, nil},
+		{"oversized body is refused site-wide", oversized, true, "", ErrLimit},
 		{"oversized body is refused on request", oversized, false, "", ErrLimit},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/privacy"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -79,6 +80,56 @@ func TestPrivacyDeclaredValuesFailClosed(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestPrivacyRejectsUnprotectableChatBeforeRelay(t *testing.T) {
+	router := privacyRouter(t, func(c *gin.Context) { t.Fatal("unexpected relay call") })
+	system_setting.GetPrivacySetting().Enabled = true
+	previous := constant.MaxRequestBodyMB
+	constant.MaxRequestBodyMB = 1
+	t.Cleanup(func() { constant.MaxRequestBodyMB = previous })
+	for _, tc := range []struct {
+		name, body, media string
+		status            int
+	}{
+		{"short credential", `{"messages":[{"content":"password=abc"}]}`, "application/json", 400},
+		{"symbol credential", `{"input":[{"type":"function_call","arguments":"{\"password\":\"!@#\"}"}]}`, "application/json", 400},
+		{"numeric PIN", `{"input":[{"type":"function_call","arguments":"{\"pin\":246810}"}]}`, "application/json", 400},
+		{"unreadable chat", `{"input":`, "application/json", 400},
+		{"form on chat route", "password=abc", "multipart/form-data", 400},
+		{"over configured limit", strings.Repeat(" ", 1<<20) + "{}", "application/json", 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(tc.body))
+			request.Header.Set("Content-Type", tc.media)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+			assert.Equal(t, tc.status, response.Code)
+			assert.NotContains(t, response.Body.String(), "246810")
+		})
+	}
+}
+
+func TestPrivacyLargeChatPreservesMediaAndMasksCredential(t *testing.T) {
+	media := strings.Repeat("A", 9<<20)
+	body := `{"input":[{"type":"input_image","image_url":"data:image/png;base64,` + media + `"},{"type":"input_text","text":"password=fixture-large-value"}]}`
+	router := privacyRouter(t, func(c *gin.Context) {
+		reader, err := privacy.ProtectReader(c, c.Request.Body)
+		require.NoError(t, err)
+		final, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		require.NoError(t, privacy.CheckOutboundJSON(c, final))
+		assert.NotContains(t, string(final), "fixture-large-value")
+		assert.Equal(t, "data:image/png;base64,"+media, gjson.GetBytes(final, "input.0.image_url").String())
+		c.Status(http.StatusOK)
+	})
+	system_setting.GetPrivacySetting().Enabled = true
+	request := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response := httptest.NewRecorder()
+	router.ServeHTTP(response, request)
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Equal(t, "on", response.Header().Get("X-New-Api-Privacy"))
 }
 
 func TestPrivacyContentTypeParameters(t *testing.T) {

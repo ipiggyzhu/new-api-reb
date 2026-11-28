@@ -8,12 +8,23 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
-// OutboundLimit bounds the converted request this layer inspects.
-const OutboundLimit = 8 << 20
+// BodyLimit accounts for the additional buffers needed during JSON rewriting.
+func BodyLimit() int64 {
+	mb := constant.MaxRequestBodyMB
+	if mb <= 0 {
+		mb = 128
+	}
+	privacyMB := common.GetEnvOrDefault("PRIVACY_MAX_BODY_MB", 24)
+	if privacyMB > 0 {
+		mb = min(mb, privacyMB)
+	}
+	return int64(mb) << 20
+}
 
 // ProtectOutboundJSON runs before request shaping/signing and debug logs, so
 // provider conversions and channel overrides cannot reintroduce credentials.
@@ -41,21 +52,10 @@ func ProtectReader(c *gin.Context, reader io.Reader) (io.Reader, error) {
 	if reader == nil {
 		return nil, errors.New("privacy requires a JSON request body")
 	}
-	data, err := io.ReadAll(io.LimitReader(reader, OutboundLimit+1))
-	if err != nil {
+	limit := BodyLimit()
+	data, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	if err != nil || int64(len(data)) > limit {
 		return nil, ErrLimit
-	}
-	if len(data) > OutboundLimit {
-		if !session.BestEffort {
-			return nil, ErrLimit
-		}
-		// Conversion inlines fetched media and can outgrow what is inspected.
-		// The text in it was already substituted when the request arrived.
-		rest, err := io.ReadAll(reader)
-		if err != nil {
-			return nil, ErrLimit
-		}
-		return bytes.NewReader(append(data, rest...)), nil
 	}
 	protected, err := ProtectOutboundJSON(c, data)
 	if err != nil {
@@ -76,11 +76,14 @@ func CheckOutboundJSON(c *gin.Context, data []byte) error {
 	if session == nil {
 		return nil
 	}
+	if int64(len(data)) > BodyLimit() {
+		return ErrLimit
+	}
 	if session.BestEffort && !gjson.ValidBytes(data) {
 		return nil
 	}
 	_, err := walkJSON(data, jsonField{}, 0, func(field jsonField, value string) (string, error) {
-		if session.maskField(field, value) != value {
+		if field.number || session.maskField(field, value) != value {
 			return "", errors.New("privacy final request check failed")
 		}
 		return value, nil

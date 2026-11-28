@@ -22,6 +22,7 @@ type jsonField struct {
 	scope      fieldScope
 	property   string // property whose schema may supply a literal default or example
 	encoded    bool   // complete value of a JSON-encoded tool argument or output
+	number     bool   // numeric literal in a credential field; preserve its JSON type
 	toolResult bool   // includes nested values inside structured or encoded tool output
 }
 

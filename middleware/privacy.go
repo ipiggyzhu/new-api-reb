@@ -13,15 +13,15 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/privacy"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
 
-const privacyBodyLimit = 4 << 20
-
 var privacySessions *privacy.Store
 var privacyStoreError error
 var privacyStoreMu sync.Mutex
+var largePrivacyRequest = make(chan struct{}, 1)
 
 func getPrivacyStore() (*privacy.Store, error) {
 	privacyStoreMu.Lock()
@@ -51,8 +51,16 @@ func PromptPrivacy() gin.HandlerFunc {
 		// so there it protects the text it can read and lets the rest through,
 		// answering "bypass" for a request it did not inspect.
 		bestEffort := mode == ""
+		allowBypass := bestEffort
+		switch relayconstant.Path2RelayMode(c.Request.URL.Path) {
+		case relayconstant.RelayModeChatCompletions, relayconstant.RelayModeCompletions, relayconstant.RelayModeResponses, relayconstant.RelayModeResponsesCompact, relayconstant.RelayModeGemini:
+			allowBypass = false
+		}
+		if c.FullPath() == "/v1/messages" {
+			allowBypass = false
+		}
 		if c.GetHeader("Upgrade") != "" || c.GetHeader("Sec-WebSocket-Key") != "" || c.Request.Method != http.MethodPost || !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") {
-			if !bestEffort {
+			if !allowBypass {
 				privacyAbort(c, http.StatusBadRequest, "privacy_unsupported_request", privacy.ErrUnsupported.Error())
 				return
 			}
@@ -66,26 +74,32 @@ func PromptPrivacy() gin.HandlerFunc {
 			return
 		}
 		incoming := c.Request.Body
-		body, err := io.ReadAll(io.LimitReader(incoming, privacyBodyLimit+1))
-		if err == nil && len(body) > privacyBodyLimit && bestEffort {
-			// Inline media easily outgrows the text limit; hand the request on as
-			// it arrived, the part already read followed by the rest.
-			c.Request.Body = struct {
-				io.Reader
-				io.Closer
-			}{io.MultiReader(bytes.NewReader(body), incoming), incoming}
-			c.Header("X-New-Api-Privacy", "bypass")
-			c.Next()
-			return
+		limit := privacy.BodyLimit()
+		var buffer bytes.Buffer
+		_, err := io.CopyN(&buffer, incoming, min(4<<20, limit)+1)
+		if err == nil && int64(buffer.Len()) <= limit {
+			// Reserve before buffering the remainder, even for compressed or
+			// chunked requests whose original size is unknown.
+			select {
+			case largePrivacyRequest <- struct{}{}:
+				defer func() { <-largePrivacyRequest }()
+			default:
+				_ = incoming.Close()
+				c.Header("Retry-After", "2")
+				privacyAbort(c, http.StatusServiceUnavailable, "privacy_busy", "another large protected request is in progress; retry shortly")
+				return
+			}
+			_, err = buffer.ReadFrom(io.LimitReader(incoming, limit+1-int64(buffer.Len())))
 		}
+		body := buffer.Bytes()
 		_ = incoming.Close()
-		if err != nil || len(body) > privacyBodyLimit {
-			privacyAbort(c, http.StatusRequestEntityTooLarge, "privacy_body_limit", "privacy request exceeds the 4 MiB text limit")
+		if (err != nil && err != io.EOF) || int64(len(body)) > limit {
+			privacyAbort(c, http.StatusRequestEntityTooLarge, "privacy_body_limit", fmt.Sprintf("protected request could not be read within the %d MiB body limit", limit>>20))
 			return
 		}
 		var object map[string]json.RawMessage
 		if common.Unmarshal(body, &object) != nil || object == nil {
-			if !bestEffort {
+			if !allowBypass {
 				privacyAbort(c, http.StatusBadRequest, "privacy_invalid_json", "invalid privacy JSON request")
 				return
 			}
@@ -111,7 +125,10 @@ func PromptPrivacy() gin.HandlerFunc {
 			privacyAbort(c, http.StatusBadRequest, "privacy_invalid_tools_mode", "X-New-Api-Privacy-Tools must be opaque or restore")
 			return
 		}
-		restoreTools := cfg.RestoreToolArguments || toolMode == "restore"
+		restoreTools := cfg.RestoreToolArguments
+		if toolMode != "" {
+			restoreTools = toolMode == "restore"
+		}
 		sessionID := c.GetHeader("X-New-Api-Privacy-Session")
 		if raw := object["previous_response_id"]; !bestEffort && len(raw) > 0 && string(raw) != "null" && string(raw) != `""` && sessionID == "" {
 			privacyAbort(c, http.StatusConflict, "privacy_session_required", "previous_response_id requires X-New-Api-Privacy-Session from the preceding response")
@@ -151,6 +168,7 @@ func PromptPrivacy() gin.HandlerFunc {
 			return
 		}
 		privacyOptions := privacy.Options{ProtectIPs: cfg.ProtectIPs}
+		bodySecrets := len(session.Values)
 		c.Request.URL.RawQuery, err = session.ProtectQuery(c.Request.URL.RawQuery, privacyOptions)
 		if err != nil {
 			privacyAbort(c, http.StatusBadRequest, "privacy_protection_failed", err.Error())
@@ -191,13 +209,17 @@ func PromptPrivacy() gin.HandlerFunc {
 				}
 			}
 		}
-		finalProtected, err := session.ProtectJSON(protected, privacyOptions)
-		clear(protected)
-		if err != nil {
-			privacyAbort(c, http.StatusBadRequest, "privacy_protection_failed", err.Error())
-			return
+		// Only URL or header discoveries made after the body scan require
+		// revisiting its values. The session is still local to this handler.
+		if len(session.Values) != bodySecrets {
+			finalProtected, err := session.MaskJSON(protected)
+			clear(protected)
+			if err != nil {
+				privacyAbort(c, http.StatusBadRequest, "privacy_protection_failed", err.Error())
+				return
+			}
+			protected = finalProtected
 		}
-		protected = finalProtected
 		if err = store.Save(owner, sessionID, session); err != nil {
 			privacyAbort(c, http.StatusServiceUnavailable, "privacy_session_limit", "privacy session capacity exceeded")
 			return

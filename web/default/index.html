@@ -14,9 +14,9 @@
       content="Unified AI API gateway and admin dashboard."
     />
 
-    <!-- Static fallback: the shipped Anthropic light canvas. The theme
+    <!-- Static fallback: the shipped Mist Green light canvas. The theme
          customization provider rewrites it from the live --background. -->
-    <meta name="theme-color" content="#fafaf7" />
+    <meta name="theme-color" content="#dde7df" />
     <!--umami-->
     <!--Google Analytics-->
   </head>
@@ -24,8 +24,7 @@
   <body>
     <!-- Apply the persisted theme before first paint. React mounts only after
          the deferred bundle loads, and until then there is no html mode class
-         and no <body> preset attribute, so every load painted Aurum light in
-         sans first. Mirrors ThemeProvider (html class) and
+         and no <body> preset attribute. Mirrors ThemeProvider (html class) and
          ThemeCustomizationProvider (body data-theme-*); the allowlists restate
          src/lib/theme-customization.ts and theme-boot-script.test.ts checks
          them against it. -->
@@ -52,6 +51,7 @@
         var preset = cookie(
           'theme_preset',
           [
+            'forest-mist',
             'default',
             'anthropic',
             'simple-large',
@@ -63,7 +63,7 @@
             'ocean-breeze',
             'lavender-dream',
           ],
-          'anthropic'
+          'forest-mist'
         )
         if (preset !== 'default') body.setAttribute('data-theme-preset', preset)
         var font = cookie('theme_font', ['default', 'sans', 'serif'], 'default')

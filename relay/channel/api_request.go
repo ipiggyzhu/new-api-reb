@@ -698,17 +698,13 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		if err != nil {
 			return nil, err
 		}
-		data, err := io.ReadAll(io.LimitReader(copyBody, privacy.OutboundLimit+1))
+		data, err := io.ReadAll(io.LimitReader(copyBody, privacy.BodyLimit()+1))
 		_ = copyBody.Close()
-		if err != nil || len(data) > privacy.OutboundLimit && !session.BestEffort {
+		if err != nil {
 			return nil, types.NewError(privacy.ErrLimit, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 		}
-		// A larger body under the site-wide switch was sent on unread by
-		// privacy.ProtectReader; there is nothing to verify in it.
-		if len(data) <= privacy.OutboundLimit {
-			if err := privacy.CheckOutboundJSON(c, data); err != nil {
-				return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
-			}
+		if err := privacy.CheckOutboundJSON(c, data); err != nil {
+			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
 		}
 	}
 	var client *http.Client

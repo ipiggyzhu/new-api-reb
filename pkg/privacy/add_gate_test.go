@@ -17,11 +17,11 @@ func flagSlashText() string {
 	return strings.Join([]string{"redis", "-cli -a ", "/"}, "")
 }
 
-func TestInferredShortValueIsIgnored(t *testing.T) {
+func TestExplicitPasswordFieldRefusesShortValue(t *testing.T) {
 	session := NewSession()
 	protected, err := session.ProtectText("password", "abc", Options{})
-	require.NoError(t, err)
-	assert.Equal(t, "abc", protected)
+	require.ErrorIs(t, err, ErrCredential)
+	assert.Empty(t, protected)
 	assert.Empty(t, session.snapshot())
 }
 
