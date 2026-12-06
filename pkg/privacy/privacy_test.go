@@ -1,6 +1,7 @@
 package privacy
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"net/http/httptest"
@@ -11,11 +12,47 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func TestProtectedRequestLimitBoundaries(t *testing.T) {
+	t.Setenv("PRIVACY_MAX_BODY_MB", "1")
+	s := NewSession()
+	c := &gin.Context{}
+	c.Set(ContextKey, s)
+	for _, extra := range []int{-1, 0, 1} {
+		// A literal backslash-u in the payload is not a reducible HTML escape.
+		prefix := `{"input":"\\u003c`
+		body := []byte(prefix + strings.Repeat("A", (1<<20)+extra-len(prefix)-2) + `"}`)
+		out, err := s.MaskJSON(body)
+		if extra > 0 {
+			require.ErrorIs(t, err, ErrBodyLimit)
+			require.ErrorIs(t, CheckOutboundJSON(c, body), ErrBodyLimit)
+			continue
+		}
+		require.NoError(t, err)
+		assert.True(t, string(out) == string(body))
+		require.NoError(t, CheckOutboundJSON(c, out))
+	}
+	for _, tc := range []struct {
+		err    error
+		status int
+		code   types.ErrorCode
+	}{
+		{ErrBodyLimit, 413, types.ErrorCodePrivacyBodyLimit}, {ErrLimit, 400, types.ErrorCodePrivacyLimit},
+		{ErrCredential, 400, types.ErrorCodeInvalidRequest}, {ErrUnsupported, 400, types.ErrorCodeInvalidRequest},
+		{errors.New("internal failure"), 500, types.ErrorCodeInvalidRequest},
+	} {
+		err := OutboundError(fmt.Errorf("wrapped: %w", tc.err))
+		assert.Equal(t, tc.status, err.StatusCode)
+		assert.Equal(t, tc.code, err.GetErrorCode())
+		assert.True(t, types.IsSkipRetryError(err))
+	}
+}
 
 func TestPrivacyProtectConversationAndNestedToolArguments(t *testing.T) {
 	// All values are synthetic fixtures, never working credentials.

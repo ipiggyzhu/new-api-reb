@@ -243,6 +243,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	// 9. 发送请求
 	requestBody, privacyErr := privacy.ProtectReader(c, requestBody)
 	if privacyErr != nil {
+		if errors.Is(privacyErr, privacy.ErrLimit) {
+			apiErr := privacy.OutboundError(privacyErr)
+			return nil, service.TaskErrorWrapperLocal(apiErr, string(apiErr.GetErrorCode()), apiErr.StatusCode)
+		}
 		return nil, service.TaskErrorWrapperLocal(privacyErr, "privacy_protection_failed", http.StatusBadRequest)
 	}
 	resp, err := adaptor.DoRequest(c, info, requestBody)
@@ -251,6 +255,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		// Keep transport preflight failures local when crossing the TaskError boundary.
 		var apiErr *types.NewAPIError
 		taskErr.LocalError = errors.As(err, &apiErr) && types.IsSkipRetryError(apiErr)
+		if taskErr.LocalError && (apiErr.GetErrorCode() == types.ErrorCodePrivacyBodyLimit || apiErr.GetErrorCode() == types.ErrorCodePrivacyLimit) {
+			taskErr.Code, taskErr.StatusCode = string(apiErr.GetErrorCode()), apiErr.StatusCode
+		}
 		return nil, taskErr
 	}
 	if resp != nil {

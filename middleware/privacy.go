@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -59,8 +60,12 @@ func PromptPrivacy() gin.HandlerFunc {
 		if c.FullPath() == "/v1/messages" {
 			allowBypass = false
 		}
-		if c.GetHeader("Upgrade") != "" || c.GetHeader("Sec-WebSocket-Key") != "" || c.Request.Method != http.MethodPost || !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") {
-			if !allowBypass {
+		contentType := c.GetHeader("Content-Type")
+		mediaType, _, mediaErr := mime.ParseMediaType(contentType)
+		isJSON := mediaErr == nil && mediaType == "application/json"
+		if c.GetHeader("Upgrade") != "" || c.GetHeader("Sec-WebSocket-Key") != "" || c.Request.Method != http.MethodPost || !isJSON {
+			// A malformed or lookalike JSON type must not turn protection into a bypass.
+			if !allowBypass || !isJSON && strings.HasPrefix(strings.ToLower(strings.TrimSpace(contentType)), "application/json") {
 				privacyAbort(c, http.StatusBadRequest, "privacy_unsupported_request", privacy.ErrUnsupported.Error())
 				return
 			}
@@ -68,6 +73,10 @@ func PromptPrivacy() gin.HandlerFunc {
 			c.Next()
 			return
 		}
+		// Downstream binding is case-sensitive. Preserve the original parameters
+		// for privacy inspection and normalize only the media type itself.
+		base, _, _ := strings.Cut(contentType, ";")
+		c.Request.Header.Set("Content-Type", mediaType+contentType[len(base):])
 		store, storeErr := getPrivacyStore()
 		if storeErr != nil || c.GetInt("id") <= 0 {
 			privacyAbort(c, http.StatusServiceUnavailable, "privacy_unavailable", "privacy unavailable")
@@ -164,7 +173,7 @@ func PromptPrivacy() gin.HandlerFunc {
 		protected, err := session.ProtectJSON(data, privacy.Options{ProtectIPs: cfg.ProtectIPs})
 		clear(data)
 		if err != nil {
-			privacyAbort(c, http.StatusBadRequest, "privacy_protection_failed", err.Error())
+			privacyProtectionAbort(c, err)
 			return
 		}
 		privacyOptions := privacy.Options{ProtectIPs: cfg.ProtectIPs}
@@ -215,7 +224,7 @@ func PromptPrivacy() gin.HandlerFunc {
 			finalProtected, err := session.MaskJSON(protected)
 			clear(protected)
 			if err != nil {
-				privacyAbort(c, http.StatusBadRequest, "privacy_protection_failed", err.Error())
+				privacyProtectionAbort(c, err)
 				return
 			}
 			protected = finalProtected
@@ -266,6 +275,14 @@ func PromptPrivacy() gin.HandlerFunc {
 
 func privacyAbort(c *gin.Context, status int, code, message string) {
 	c.AbortWithStatusJSON(status, gin.H{"type": "error", "error": gin.H{"type": code, "code": code, "message": message}})
+}
+
+func privacyProtectionAbort(c *gin.Context, err error) {
+	if errors.Is(err, privacy.ErrBodyLimit) {
+		privacyAbort(c, http.StatusRequestEntityTooLarge, "privacy_body_limit", err.Error())
+		return
+	}
+	privacyAbort(c, http.StatusBadRequest, "privacy_protection_failed", err.Error())
 }
 
 type privacyResponseWriter struct {

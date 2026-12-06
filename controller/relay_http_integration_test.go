@@ -69,6 +69,7 @@ func setupRelayHTTPTest(t *testing.T, upstream http.Handler, retries, concurrenc
 		c.Next()
 	}, middleware.TokenAuth(), middleware.PromptPrivacy(), middleware.ModelRequestRateLimit())
 	router.POST("/v1/chat/completions", middleware.Distribute(), func(c *gin.Context) { Relay(c, types.RelayFormatOpenAI) })
+	router.POST("/v1/responses", middleware.Distribute(), func(c *gin.Context) { Relay(c, types.RelayFormatOpenAIResponses) })
 	router.POST("/suno/submit/:action", middleware.Distribute(), RelayTask)
 	server := httptest.NewServer(router)
 	t.Cleanup(server.Close)

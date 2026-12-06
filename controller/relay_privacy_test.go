@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -102,6 +103,67 @@ func TestRelayPrivacyRealHTTPRetryPassthroughAndToolContinuation(t *testing.T) {
 			require.NoError(t, err)
 			assert.NotContains(t, string(encoded), "fixture-ssh-pass")
 			assert.NotContains(t, string(encoded), "203.0.113.41")
+		})
+	}
+}
+
+func TestRelayPrivacyBodyLimitAfterConversion(t *testing.T) {
+	t.Setenv("PRIVACY_MAX_BODY_MB", "1")
+	const secret = "fixture-private-value"
+	script := strings.Repeat("<>&", 60000)
+	var sent atomic.Int32
+	server, db := setupRelayHTTPTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sent.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if !assert.NoError(t, err) {
+			return
+		}
+		assert.LessOrEqual(t, len(body), 1<<20)
+		assert.NotContains(t, string(body), secret)
+		assert.True(t, strings.HasPrefix(gjson.GetBytes(body, "input").String(), script))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"id":"resp_1","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}],"usage":{"input_tokens":1,"output_tokens":1,"total_tokens":2}}`)
+	}), 1, 0)
+	for _, tc := range []struct {
+		name, content string
+		passthrough   bool
+		status        int
+	}{
+		{"converted", script + " password=" + secret, false, 200},
+		{"passthrough", script + " password=" + secret, true, 200},
+		{"expanded references", "password=abcd " + strings.Repeat("abcd ", 25000), false, 413},
+		{"channel override", "hello", false, 413},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			settings, err := common.Marshal(dto.ChannelSettings{PassThroughBodyEnabled: tc.passthrough})
+			require.NoError(t, err)
+			require.NoError(t, db.Model(&model.Channel{}).Where("id IN ?", []int{81, 82}).Update("setting", string(settings)).Error)
+			if tc.name == "channel override" {
+				override, err := common.Marshal(map[string]string{"instructions": strings.Repeat("A", 1<<20)})
+				require.NoError(t, err)
+				require.NoError(t, db.Model(&model.Channel{}).Where("id IN ?", []int{81, 82}).Update("param_override", string(override)).Error)
+			}
+			model.InitChannelCache()
+			// Use literal operators, as a CLI sending JSON (not HTML) can.
+			body := `{"model":"` + taskRoutingModel + `","max_output_tokens":8,"input":"` + tc.content + `"}`
+			req, err := http.NewRequest(http.MethodPost, server.URL+"/v1/responses", strings.NewReader(body))
+			require.NoError(t, err)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Authorization", "Bearer sk-gatewayhttptest")
+			req.Header.Set("X-New-Api-Privacy", "on")
+			before := sent.Load()
+			res, err := server.Client().Do(req)
+			require.NoError(t, err)
+			defer res.Body.Close()
+			data, err := io.ReadAll(res.Body)
+			require.NoError(t, err)
+			assert.Equal(t, tc.status, res.StatusCode, "%s", data)
+			if tc.status == 413 {
+				assert.Equal(t, "privacy_body_limit", gjson.GetBytes(data, "error.code").String())
+				assert.Equal(t, before, sent.Load())
+			} else {
+				assert.Equal(t, before+1, sent.Load())
+			}
 		})
 	}
 }

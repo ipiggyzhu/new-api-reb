@@ -3,6 +3,7 @@ package common
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 )
 
@@ -20,6 +21,27 @@ func DecodeJson(reader io.Reader, v any) error {
 
 func Marshal(v any) ([]byte, error) {
 	return json.Marshal(v)
+}
+
+// CompactTransportJSON emits JSON for HTTP, not for embedding in HTML.
+// Preserve numeric lexemes and the contents of encoded tool argument strings.
+func CompactTransportJSON(data []byte) ([]byte, error) {
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var value any
+	if err := decoder.Decode(&value); err != nil {
+		return nil, err
+	}
+	if len(bytes.TrimSpace(data[decoder.InputOffset():])) != 0 {
+		return nil, errors.New("unexpected trailing JSON data")
+	}
+	var body bytes.Buffer
+	encoder := json.NewEncoder(&body)
+	encoder.SetEscapeHTML(false)
+	if err := encoder.Encode(value); err != nil {
+		return nil, err
+	}
+	return bytes.TrimSuffix(body.Bytes(), []byte{'\n'}), nil
 }
 
 func GetJsonType(data json.RawMessage) string {

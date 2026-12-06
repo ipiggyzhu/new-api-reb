@@ -178,7 +178,7 @@ func buildUpstreamRequestBody(c *gin.Context, info *relaycommon.RelayInfo, jsonD
 	}
 	jsonData, err = privacy.ProtectOutboundJSON(c, jsonData)
 	if err != nil {
-		return nil, nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, nil, privacy.OutboundError(err)
 	}
 	logger.LogDebug(c, "%s: %s", debugLabel, jsonData)
 	body, size, closer, err := relaycommon.NewOutboundJSONBody(jsonData)

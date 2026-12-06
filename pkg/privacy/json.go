@@ -27,7 +27,9 @@ const (
 var (
 	credentialLabel      = regexp.MustCompile(`(?i)(?:password|passwd|pwd|passphrase|secret|api[_-]?key|token|authorization|cookie|private[_-]?key)$`)
 	codeLabel            = regexp.MustCompile(`(?i)^(?:pin|otp|passcode|verification[_-]?code|one[_-]?time[_-]?(?:code|password)|验证码|驗證碼|密码|密碼|口令|密钥|密鑰|秘钥|令牌)$`)
-	credentialAssignment = regexp.MustCompile(`(?i)(?:` + credentialWords + `|` + chineseCredentialWords + `)["']?\s*[:=：]\s*` + writtenValue)
+	credentialAssignment = regexp.MustCompile(`(?i)(` + credentialWords + `|` + chineseCredentialWords + `)["']?\s*[:=：]\s*` + writtenValue)
+	// An unquoted JSON number can be followed by closing script or JSON delimiters.
+	timingNumber = regexp.MustCompile(`^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?[)\]}]*$`)
 	// "密码是 admin" names a value; "密码是什么" asks a question.
 	credentialStatement = regexp.MustCompile(`(?i)(?:` + credentialWords + `|` + chineseCredentialWords + `)\s*(?:是|为)\s*` + writtenValue)
 	// Without a separator the neighbour is usually prose: "my password is
@@ -195,8 +197,15 @@ func walkJSON(data []byte, field jsonField, depth int, fn func(jsonField, string
 		}
 		if fn != nil && (data[0] == '-' || data[0] >= '0' && data[0] <= '9') && field.credential() {
 			field.number = true
-			if _, err := fn(field, string(data)); err != nil {
+			literal := string(data)
+			masked, err := fn(field, literal)
+			if err != nil {
 				return nil, err
+			}
+			// A known secret in a timing value cannot be replaced with a string
+			// reference without changing its JSON type.
+			if masked != literal {
+				return nil, ErrCredential
 			}
 		}
 		return data, nil
@@ -207,7 +216,18 @@ func (field jsonField) credential() bool {
 	return !field.structural() && (credentialLabel.MatchString(field.name) || codeLabel.MatchString(field.name))
 }
 
+func tokenTimingMetric(name string) bool {
+	switch strings.ToLower(name) {
+	case "ms_per_token", "seconds_per_token", "time_per_token", "time_per_output_token", "time_to_first_token":
+		return true
+	}
+	return false
+}
+
 func (s *Session) discover(field jsonField, value string, options Options) (string, error) {
+	if field.number && tokenTimingMetric(field.name) {
+		return value, nil
+	}
 	if field.credential() && value != "" {
 		if field.number || !plausibleStoredValue(value) {
 			return "", ErrCredential
@@ -240,7 +260,17 @@ func (s *Session) discover(field jsonField, value string, options Options) (stri
 		{credentialMention, plausibleSecret, false},
 	} {
 		for _, match := range rule.pattern.FindAllStringSubmatch(value, -1) {
-			for _, capture := range match[1:] {
+			captures := match[1:]
+			if rule.pattern == credentialAssignment {
+				label := captures[0]
+				captures = captures[1:]
+				// Only the last writtenValue alternative is unquoted. A string
+				// under the same label still receives normal credential handling.
+				if tokenTimingMetric(label) && timingNumber.MatchString(captures[len(captures)-1]) {
+					continue
+				}
+			}
+			for _, capture := range captures {
 				// Sentence punctuation is not part of the value, and later
 				// repetitions (tool output, the next turn) come without it.
 				bare := strings.TrimRight(capture, ".!?)")
@@ -519,7 +549,24 @@ func (s *Session) ProtectJSON(data []byte, options Options) ([]byte, error) {
 // MaskJSON reapplies existing references to a transformed request. Shaping
 // can introduce text after credential discovery and before the final check.
 func (s *Session) MaskJSON(data []byte) ([]byte, error) {
-	return s.maskJSON(data, jsonField{})
+	out, err := s.maskJSON(data, jsonField{})
+	limit := BodyLimit()
+	if err != nil || int64(len(out)) <= limit {
+		return out, err
+	}
+	// Each HTML escape can save at most five bytes. Skip re-encoding if it
+	// cannot possibly bring the protected body under budget.
+	if int64(bytes.Count(out, []byte(`\u00`))) < (int64(len(out))-limit+4)/5 {
+		return nil, ErrBodyLimit
+	}
+	out, err = common.CompactTransportJSON(out)
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(out)) > limit {
+		return nil, ErrBodyLimit
+	}
+	return out, nil
 }
 
 func (s *Session) maskJSON(data []byte, root jsonField) ([]byte, error) {

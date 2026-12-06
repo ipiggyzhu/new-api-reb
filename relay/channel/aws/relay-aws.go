@@ -140,7 +140,7 @@ func doAwsClientRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor,
 		}
 		awsReq.Body, err = privacy.ProtectOutboundJSON(c, reqBody)
 		if err != nil {
-			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return nil, privacy.OutboundError(err)
 		}
 		a.AwsReq = awsReq
 		return nil, nil
@@ -197,17 +197,17 @@ func buildAwsRequestBody(c *gin.Context, info *relaycommon.RelayInfo, awsClaudeR
 		}
 		delete(data, "model")
 		delete(data, "stream")
-		payload, err := common.Marshal(data)
-		if err != nil {
-			return nil, err
-		}
-		return privacy.ProtectOutboundJSON(c, payload)
+		awsClaudeReq = data
 	}
 	payload, err := common.Marshal(awsClaudeReq)
 	if err != nil {
 		return nil, err
 	}
-	return privacy.ProtectOutboundJSON(c, payload)
+	payload, err = privacy.ProtectOutboundJSON(c, payload)
+	if err != nil {
+		return nil, privacy.OutboundError(err)
+	}
+	return payload, nil
 }
 
 func getAwsRegionPrefix(awsRegionId string) string {

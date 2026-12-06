@@ -340,7 +340,7 @@ func prepareCLIRequest(c *gin.Context, info *relaycommon.RelayInfo, requestURL s
 	if session := privacy.FromContext(c); session != nil {
 		data, err = session.MaskJSON(data)
 		if err != nil {
-			return requestURL, reader, nil, err
+			return requestURL, reader, nil, privacy.OutboundError(err)
 		}
 	}
 	if version != nil {

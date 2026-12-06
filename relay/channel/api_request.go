@@ -454,7 +454,7 @@ func applyHeaderOverrideToRequest(req *http.Request, headerOverride map[string]s
 func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
 	requestBody, privacyErr := privacy.ProtectReader(c, requestBody)
 	if privacyErr != nil {
-		return nil, types.NewError(privacyErr, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, privacy.OutboundError(privacyErr)
 	}
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
@@ -517,7 +517,7 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
 	requestBody, privacyErr := privacy.ProtectReader(c, requestBody)
 	if privacyErr != nil {
-		return nil, types.NewError(privacyErr, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, privacy.OutboundError(privacyErr)
 	}
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
@@ -689,7 +689,7 @@ func DoRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
 	if session := privacy.FromContext(c); session != nil {
 		if err := privacy.ProtectHeaders(c, req.Header); err != nil {
-			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return nil, privacy.OutboundError(err)
 		}
 		if req.GetBody == nil {
 			return nil, types.NewError(fmt.Errorf("privacy requires a replayable request"), types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
@@ -701,10 +701,10 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		data, err := io.ReadAll(io.LimitReader(copyBody, privacy.BodyLimit()+1))
 		_ = copyBody.Close()
 		if err != nil {
-			return nil, types.NewError(privacy.ErrLimit, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return nil, privacy.OutboundError(fmt.Errorf("privacy could not read the final request body"))
 		}
 		if err := privacy.CheckOutboundJSON(c, data); err != nil {
-			return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+			return nil, privacy.OutboundError(err)
 		}
 	}
 	var client *http.Client
@@ -794,7 +794,7 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
 	requestBody, privacyErr := privacy.ProtectReader(c, requestBody)
 	if privacyErr != nil {
-		return nil, types.NewError(privacyErr, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, privacy.OutboundError(privacyErr)
 	}
 	fullRequestURL, err := a.BuildRequestURL(info)
 	if err != nil {

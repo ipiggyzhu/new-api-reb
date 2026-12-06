@@ -549,7 +549,7 @@ type WebsocketAttempt struct {
 func TryResponsesWebsocket(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*WebsocketAttempt, error) {
 	requestBody, privacyErr := privacy.ProtectReader(c, requestBody)
 	if privacyErr != nil {
-		return nil, types.NewError(privacyErr, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, privacy.OutboundError(privacyErr)
 	}
 	httpURL, err := a.GetRequestURL(info)
 	if err != nil {
@@ -600,10 +600,10 @@ func TryResponsesWebsocket(a Adaptor, c *gin.Context, info *common.RelayInfo, re
 	stripHTTPOnlyHandshakeHeaders(header)
 	applyResponsesWebsocketBetaHeader(header)
 	if err := privacy.ProtectHeaders(c, header); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, privacy.OutboundError(err)
 	}
 	if err := privacy.CheckOutboundJSON(c, body); err != nil {
-		return nil, types.NewError(err, types.ErrorCodeInvalidRequest, types.ErrOptionWithSkipRetry())
+		return nil, privacy.OutboundError(err)
 	}
 
 	// Bound to the caller's context so a client disconnect mid-handshake tears the

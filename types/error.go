@@ -40,6 +40,8 @@ type ErrorCode string
 
 const (
 	ErrorCodeInvalidRequest         ErrorCode = "invalid_request"
+	ErrorCodePrivacyBodyLimit       ErrorCode = "privacy_body_limit"
+	ErrorCodePrivacyLimit           ErrorCode = "privacy_limit"
 	ErrorCodeSensitiveWordsDetected ErrorCode = "sensitive_words_detected"
 	ErrorCodeViolationFeeGrokCSAM   ErrorCode = "violation_fee.grok.csam"
 

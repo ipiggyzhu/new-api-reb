@@ -63,7 +63,7 @@ func (s *Stream) Write(data []byte, final bool) ([]byte, error) {
 			}
 		}
 		s.input = nil
-		if err := s.finishLanes(); err != nil {
+		if err := s.finishLanes(""); err != nil {
 			return nil, err
 		}
 		out.Write(s.drain())
@@ -130,13 +130,23 @@ func (s *Stream) accept(raw []byte) error {
 				}
 			}
 		}
-		if strings.HasPrefix(typ, "response.") && strings.HasSuffix(typ, ".delta") {
-			isTool := strings.Contains(typ, "function_call_arguments") || strings.Contains(typ, "custom_tool_call_input")
-			if !isTool || s.RestoreTools {
-				lane := fmt.Sprintf("responses:%s:%d:%d:%d", typ, root.Get("output_index").Int(), root.Get("content_index").Int(), root.Get("summary_index").Int())
-				if err := s.delta(frame, "delta", lane, root.Get("delta"), strings.Contains(typ, "function_call_arguments")); err != nil {
-					return err
+		if strings.HasPrefix(typ, "response.") {
+			item := fmt.Sprintf("responses:%d:", root.Get("output_index").Int())
+			switch {
+			case typ == "response.output_item.done":
+				err = s.finishLanes(item)
+			case strings.HasSuffix(typ, ".delta"), strings.HasSuffix(typ, ".done"):
+				kind := typ[:strings.LastIndexByte(typ, '.')]
+				lane := fmt.Sprintf("%s%s:%d:%d:", item, kind, root.Get("content_index").Int(), root.Get("summary_index").Int())
+				isTool := kind == "response.function_call_arguments" || kind == "response.custom_tool_call_input"
+				if strings.HasSuffix(typ, ".done") {
+					err = s.finishLanes(lane)
+				} else if !isTool || s.RestoreTools {
+					err = s.delta(frame, "delta", lane, root.Get("delta"), kind == "response.function_call_arguments")
 				}
+			}
+			if err != nil {
+				return err
 			}
 		}
 		for i, candidate := range root.Get("candidates").Array() {
@@ -147,14 +157,18 @@ func (s *Stream) accept(raw []byte) error {
 				}
 			}
 		}
-		if typ == "message_stop" || typ == "response.completed" || typ == "response.failed" || typ == "error" {
-			if err := s.finishLanes(); err != nil {
-				return err
-			}
+		switch typ {
+		case "content_block_stop":
+			err = s.finishLanes(fmt.Sprintf("claude:%d:", root.Get("index").Int()))
+		case "message_stop", "response.completed", "response.failed", "response.done", "response.incomplete", "error":
+			err = s.finishLanes("")
+		}
+		if err != nil {
+			return err
 		}
 	}
 	if string(frame.data) == "[DONE]" {
-		if err := s.finishLanes(); err != nil {
+		if err := s.finishLanes(""); err != nil {
 			return err
 		}
 	}
@@ -244,8 +258,14 @@ func (s *Stream) hasPending() bool {
 	return false
 }
 
-func (s *Stream) finishLanes() error {
-	for _, lane := range s.lanes {
+// A closed lane cannot complete a partial reference. Return its literal tail
+// now so that later items can stream, without disturbing concurrent lanes.
+func (s *Stream) finishLanes(prefix string) error {
+	for key, lane := range s.lanes {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		delete(s.lanes, key)
 		if lane.pending == "" || lane.frame == nil {
 			continue
 		}

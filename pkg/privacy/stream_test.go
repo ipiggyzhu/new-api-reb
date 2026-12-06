@@ -95,3 +95,36 @@ func TestPrivacyStreamParallelToolsAndTerminalPartial(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(out), "literal __NA_")
 }
+
+func TestPrivacyStreamScriptAfterCompletedText(t *testing.T) {
+	for _, tc := range []struct{ name, delta, done, next string }{
+		{"responses_text", `{"type":"response.reasoning_summary_text.delta","output_index":0,"delta":"summary_"}`, `{"type":"response.reasoning_summary_text.done","output_index":0}`, `{"type":"response.custom_tool_call_input.delta","output_index":1,"delta":"count += 1\n"}`},
+		{"responses_item", `{"type":"response.output_text.delta","output_index":0,"delta":"summary_"}`, `{"type":"response.output_item.done","output_index":0}`, `{"type":"response.function_call_arguments.delta","output_index":1,"delta":"count += 1\n"}`},
+		{"messages_block", `{"type":"content_block_delta","index":0,"delta":{"text":"summary_"}}`, `{"type":"content_block_stop","index":0}`, `{"type":"content_block_delta","index":1,"delta":{"partial_json":"count += 1\n"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := NewSession()
+			require.NoError(t, s.AddDeclared("fixture-value"))
+			stream := &Stream{Session: s}
+			out, err := stream.Write([]byte("data: "+tc.delta+"\n\ndata: "+tc.done+"\n\n"), false)
+			require.NoError(t, err)
+			assert.Contains(t, string(out), "summary_")
+			// One more event than the pending-frame budget, without ending the response.
+			out, err = stream.Write([]byte(strings.Repeat("data: "+tc.next+"\n\n", 513)), false)
+			require.NoError(t, err)
+			assert.Equal(t, 513, strings.Count(string(out), "count += 1"))
+		})
+	}
+}
+
+func TestPrivacyStreamDoneDoesNotFinishAnotherItem(t *testing.T) {
+	s := NewSession()
+	require.NoError(t, s.AddDeclared("fixture-value"))
+	ref := s.Mask("fixture-value")
+	stream := &Stream{Session: s}
+	wire := fmt.Sprintf("data: {\"type\":\"response.output_text.delta\",\"output_index\":12,\"delta\":%q}\n\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1}\n\ndata: {\"type\":\"response.output_text.delta\",\"output_index\":12,\"delta\":%q}\n\n", ref[:12], ref[12:])
+	out, err := stream.Write([]byte(wire), false)
+	require.NoError(t, err)
+	assert.Contains(t, string(out), "fixture-value")
+	assert.NotContains(t, string(out), ref[:12])
+}

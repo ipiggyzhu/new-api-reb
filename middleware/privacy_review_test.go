@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"bytes"
+	"fmt"
 	"io"
 	"mime"
 	"net/http"
@@ -199,5 +200,118 @@ func TestPrivacyContentTypeParameters(t *testing.T) {
 			assert.Equal(t, http.StatusOK, response.Code)
 			assert.Equal(t, 1, calls)
 		})
+	}
+}
+
+func TestPrivacyResponsesJSONMediaType(t *testing.T) {
+	for _, tc := range []struct {
+		media string
+		want  int
+	}{
+		{"Application/JSON; Charset=UTF-8", http.StatusOK},
+		{"APPLICATION/JSON", http.StatusOK},
+		{"application/jsonp", http.StatusBadRequest},
+		{"application/json; invalid", http.StatusBadRequest},
+		{"", http.StatusBadRequest},
+	} {
+		t.Run(tc.media, func(t *testing.T) {
+			called := false
+			router := privacyRouter(t, func(c *gin.Context) {
+				called = true
+				assert.Equal(t, "application/json", c.ContentType())
+				var input struct{ Input string }
+				require.NoError(t, c.ShouldBind(&input))
+				assert.Contains(t, input.Input, privacy.Prefix)
+				assert.NotContains(t, input.Input, "fixture-value")
+				c.Status(http.StatusOK)
+			})
+			req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"input":"password=fixture-value"}`))
+			req.Header.Set("Content-Type", tc.media)
+			req.Header.Set("X-New-Api-Privacy", "on")
+			res := httptest.NewRecorder()
+			router.ServeHTTP(res, req)
+			assert.Equal(t, tc.want, res.Code)
+			assert.Equal(t, tc.want == http.StatusOK, called)
+		})
+	}
+}
+
+func TestPrivacyMalformedJSONTypeCannotOptIntoSiteBypass(t *testing.T) {
+	router := privacyRouter(t, func(c *gin.Context) { t.Fatal("unexpected relay call") })
+	system_setting.GetPrivacySetting().Enabled = true
+	for _, media := range []string{"Application/JSON; invalid", "application/jsonp"} {
+		req := httptest.NewRequest(http.MethodPost, "/v1/images/edits", strings.NewReader(`{"prompt":"test"}`))
+		req.Header.Set("Content-Type", media)
+		res := httptest.NewRecorder()
+		router.ServeHTTP(res, req)
+		assert.Equal(t, http.StatusBadRequest, res.Code)
+		assert.Equal(t, "privacy_unsupported_request", gjson.GetBytes(res.Body.Bytes(), "error.code").String())
+	}
+}
+
+func TestPrivacyResponsesTokenTimingAtIngress(t *testing.T) {
+	const fixture = "fixture-value"
+	for _, tc := range []struct {
+		name, script, output, declared string
+		deny                           bool
+	}{
+		{name: "script", script: "ms_per_token = 0\nprint(ms_per_token)"},
+		{name: "tool result", output: `{"time_to_first_token":0,"time_per_output_token":1.25}`},
+		{name: "measurement in prose", script: `measurements: {"MS_PER_TOKEN":1e-3}`},
+		{name: "number also declared sensitive", output: `{"ms_per_token":1234}`, declared: "1234", deny: true},
+		{name: "numeric access token", output: `{"access_token":0}`, deny: true},
+		{name: "other token field", script: "private_ms_per_token = 0", deny: true},
+		{name: "nonnumeric assignment", script: "ms_per_token = abc", deny: true},
+		{name: "quoted short value", script: `ms_per_token = "12"`, deny: true},
+		{name: "numeric prefix only", script: "ms_per_token = 2x", deny: true},
+	} {
+		for _, explicit := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/explicit=%t", tc.name, explicit), func(t *testing.T) {
+				args, err := common.Marshal(gin.H{"cmd": tc.script})
+				require.NoError(t, err)
+				body := gin.H{"input": []gin.H{
+					{"role": "user", "content": "password=" + fixture},
+					{"type": "function_call", "name": "exec_command", "call_id": "call-1", "arguments": string(args)},
+					{"type": "function_call_output", "call_id": "call-1", "output": tc.output},
+				}}
+				if tc.declared != "" {
+					body["new_api_privacy"] = gin.H{"sensitive_values": []string{tc.declared}}
+				}
+				calls := 0
+				router := privacyRouter(t, func(c *gin.Context) {
+					calls++
+					raw, err := io.ReadAll(c.Request.Body)
+					require.NoError(t, err)
+					out, err := privacy.ProtectOutboundJSON(c, raw)
+					require.NoError(t, err)
+					require.NoError(t, privacy.CheckOutboundJSON(c, out))
+					assert.NotContains(t, string(out), fixture)
+					assert.Contains(t, gjson.GetBytes(out, "input.0.content").String(), privacy.Prefix)
+					assert.Equal(t, tc.script, gjson.Get(gjson.GetBytes(out, "input.1.arguments").String(), "cmd").String())
+					if tc.output != "" {
+						assert.JSONEq(t, tc.output, gjson.GetBytes(out, "input.2.output").String())
+					}
+					c.Status(http.StatusOK)
+				})
+				system_setting.GetPrivacySetting().Enabled = !explicit
+				wire, err := common.Marshal(body)
+				require.NoError(t, err)
+				req := httptest.NewRequest(http.MethodPost, "/v1/responses", bytes.NewReader(wire))
+				req.Header.Set("Content-Type", "application/json")
+				if explicit {
+					req.Header.Set("X-New-Api-Privacy", "on")
+				}
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				if tc.deny {
+					assert.Equal(t, http.StatusBadRequest, res.Code)
+					assert.Equal(t, "privacy_protection_failed", gjson.GetBytes(res.Body.Bytes(), "error.code").String())
+					assert.Zero(t, calls)
+					return
+				}
+				assert.Equal(t, http.StatusOK, res.Code, "privacy error: %s", gjson.GetBytes(res.Body.Bytes(), "error.code").String())
+				assert.Equal(t, 1, calls)
+			})
+		}
 	}
 }
