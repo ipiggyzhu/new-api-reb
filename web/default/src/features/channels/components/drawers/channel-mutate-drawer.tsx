@@ -144,6 +144,7 @@ import {
   FIELD_DESCRIPTIONS,
   FIELD_PLACEHOLDERS,
   MODEL_FETCHABLE_TYPES,
+  MULTI_KEY_STATUS,
 } from '../../constants'
 import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
 import {
@@ -2872,12 +2873,24 @@ export function ChannelMutateDrawer({
                                     isEditing &&
                                     !isMultiKeyChannel &&
                                     multiKeyMode === 'multi_to_single'
+                                  const convertsToSingle =
+                                    isMultiKeyChannel &&
+                                    multiKeyMode === 'single'
+                                  const info = channelData?.data?.channel_info
+                                  const soleKeyStatus =
+                                    info?.multi_key_status_list?.[0]
+                                  const needsSingleKey =
+                                    convertsToSingle &&
+                                    (info?.multi_key_size !== 1 ||
+                                      (soleKeyStatus !== undefined &&
+                                        soleKeyStatus !==
+                                          MULTI_KEY_STATUS.ENABLED))
                                   let keyPlaceholder = t(
                                     getKeyPromptForType(currentType)
                                   )
                                   if (convertsToMultiKey) {
                                     keyPlaceholder = t('Enter one key per line')
-                                  } else if (isEditing) {
+                                  } else if (isEditing && !needsSingleKey) {
                                     keyPlaceholder = t(
                                       'Leave empty to keep existing key'
                                     )
@@ -2936,6 +2949,17 @@ export function ChannelMutateDrawer({
                                   if (convertsToMultiKey) {
                                     keyDescription = t(
                                       'The current key stays first; new keys are added after it.'
+                                    )
+                                  } else if (
+                                    convertsToSingle &&
+                                    (needsSingleKey || trimmedKey)
+                                  ) {
+                                    keyDescription = (
+                                      <span className='text-warning'>
+                                        {t(
+                                          'Replace mode: Will completely replace all existing keys'
+                                        )}
+                                      </span>
                                     )
                                   } else if (isEditing) {
                                     let keyModeDescription = t(

@@ -48,7 +48,6 @@ func TestUpdateChannelKeySelection(t *testing.T) {
 		{"unsupported strategy", "a", true, false, map[string]any{"multi_key_mode": "unknown"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
 		{"single does not rotate", "a", false, false, map[string]any{"multi_key_mode": "polling"}, common.RoleRootUser, false, false, constant.MultiKeyModeRandom},
 		{"no conflicting fields", "a", true, false, map[string]any{"mode": "single", "multi_key_mode": "random"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
-		{"single conversion cannot replace the saved key", "a", true, false, map[string]any{"mode": "single", "key": "b"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
 		{"pool conversion cannot overwrite the saved key", "a", false, false, map[string]any{"mode": "multi_to_single", "key": "b"}, common.RoleRootUser, false, false, constant.MultiKeyModeRandom},
 		{"unsupported key write operation", "a", true, false, map[string]any{"key_mode": "unknown", "key": "b"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
 		{"environments must be off before switching to single", "a", true, false, map[string]any{"mode": "single", "setting": `{"synthetic_client_headers_profile":"codex","key_environments":true}`}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
@@ -94,6 +93,51 @@ func TestUpdateChannelKeySelection(t *testing.T) {
 					assert.Equal(t, want, key)
 				}
 			}
+		})
+	}
+}
+
+func TestUpdateChannelSingleKeyInput(t *testing.T) {
+	f := newUpstreamValidationFixture(t)
+	const jsonKey = `{"account":"fixture","region":"test"}`
+	const prettyKey = "{\n  \"region\": \"test\", \"account\": \"fixture\"\n}"
+	for _, tc := range []struct {
+		name, pool, input string
+		disabled          int    // -1 when every key is enabled
+		want              string // empty when the pool must stay unchanged
+	}{
+		{"explicit replacement", "first\nsecond", "  new-key\r\n", -1, "new-key"},
+		{"select an enabled member", "first\nsecond", "second", 0, "second"},
+		{"replace sole member", "first", "new-key", -1, "new-key"},
+		{"do not reactivate a disabled member", "first\nsecond", " second\n", 1, ""},
+		{"no implicit choice", "first\nsecond", " \t\r\n", -1, ""},
+		{"reject two pasted lines", "first\nsecond", "a\r\nb", -1, ""},
+		{"reject an array", "first\nsecond", `["a","b"]`, -1, ""},
+		{"reject two JSON objects", "first\nsecond", "{}\n{}", -1, ""},
+		{"one formatted credential", jsonKey, prettyKey, -1, prettyKey},
+		{"formatting cannot reenable a disabled JSON credential", "{}\n" + jsonKey, prettyKey, 1, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := model.ChannelInfo{IsMultiKey: true, MultiKeyMode: constant.MultiKeyModePolling, MultiKeySize: len(strings.Split(tc.pool, "\n"))}
+			if tc.disabled >= 0 {
+				info.MultiKeyStatusList = map[int]int{tc.disabled: common.ChannelStatusManuallyDisabled}
+			}
+			ch := model.Channel{Name: "key-input", Type: constant.ChannelTypeOpenAI, Key: tc.pool, Group: "default", Models: "model", Status: common.ChannelStatusEnabled, ChannelInfo: info}
+			require.NoError(t, f.db.Create(&ch).Error)
+			res := callChannelAdminAPI(t, UpdateChannel, common.RoleRootUser, http.MethodPut, map[string]any{"id": ch.Id, "mode": "single", "key": tc.input})
+			stored, err := model.GetChannelById(ch.Id, true)
+			require.NoError(t, err)
+			if tc.want == "" {
+				assert.False(t, res.Success)
+				assert.Equal(t, ch.Key, stored.Key)
+				assert.Equal(t, info, stored.ChannelInfo)
+				return
+			}
+			require.True(t, res.Success, res.Message)
+			assert.False(t, stored.ChannelInfo.IsMultiKey)
+			key, _, relayErr := stored.GetNextEnabledKey("")
+			require.Nil(t, relayErr)
+			assert.Equal(t, tc.want, key)
 		})
 	}
 }

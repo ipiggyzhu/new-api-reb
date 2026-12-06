@@ -39,6 +39,11 @@ test('edit shows the saved mode and submits only explicit selection changes with
   assert.equal(save({ multi_key_type: 'polling' }).key, undefined)
   assert.equal(save({ multi_key_mode: 'single' }).mode, 'single')
   assert.equal(save({ multi_key_mode: 'single' }).multi_key_mode, undefined)
+  const single = save({ multi_key_mode: 'single', key: 'fixture-selected' })
+  assert.equal(single.mode, 'single')
+  assert.equal(single.key, 'fixture-selected')
+  assert.equal(single.key_mode, undefined)
+  assert.equal(single.multi_key_mode, undefined)
   channel.channel_info.is_multi_key = false
   assert.equal(transformChannelToFormDefaults(channel).multi_key_mode, 'single')
   assert.equal(save({ multi_key_type: 'polling' }).mode, 'multi_to_single')

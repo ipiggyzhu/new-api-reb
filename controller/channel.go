@@ -1050,6 +1050,44 @@ type ChannelStatusBatchRequest struct {
 	Status int   `json:"status"`
 }
 
+func singleKeyFromPool(origin *model.Channel, input string) (string, error) {
+	keys := origin.GetKeys()
+	key := strings.TrimSpace(input)
+	if key == "" {
+		if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" {
+			return "", fmt.Errorf("请在密钥框中填写切换后要使用的一把密钥")
+		}
+		key = strings.TrimSpace(keys[0])
+	}
+	identity := key
+	isObject := strings.HasPrefix(key, "{")
+	if isObject {
+		// Compare JSON credentials independent of formatting without changing
+		// the credential sent upstream.
+		normalized, err := common.CompactTransportJSON([]byte(key))
+		if err != nil {
+			return "", fmt.Errorf("单密钥模式只接受一个有效的 JSON 凭证对象")
+		}
+		identity = string(normalized)
+	} else if strings.HasPrefix(key, "[") || strings.ContainsAny(key, "\r\n") {
+		return "", fmt.Errorf("切换为单密钥时只能填写一把密钥，不能填写密钥列表")
+	}
+	for i, old := range keys {
+		if status, ok := origin.ChannelInfo.MultiKeyStatusList[i]; !ok || status == common.ChannelStatusEnabled {
+			continue
+		}
+		old = strings.TrimSpace(old)
+		if isObject && strings.HasPrefix(old, "{") {
+			normalized, _ := common.CompactTransportJSON([]byte(old))
+			old = string(normalized)
+		}
+		if old == identity {
+			return "", fmt.Errorf("请先启用要保留的密钥")
+		}
+	}
+	return key, nil
+}
+
 func UpdateChannel(c *gin.Context) {
 	channel := PatchChannel{}
 	rawBody, err := c.GetRawData()
@@ -1106,16 +1144,12 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 			if originChannel.ChannelInfo.IsMultiKey {
-				keys := originChannel.GetKeys()
-				if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" || channel.Key != "" {
-					common.ApiErrorMsg(c, "请先在多密钥管理中只保留一把要使用的密钥，再单独切换为单密钥")
+				key, err := singleKeyFromPool(originChannel, channel.Key)
+				if err != nil {
+					common.ApiError(c, err)
 					return
 				}
-				if status, exists := originChannel.ChannelInfo.MultiKeyStatusList[0]; exists && status != common.ChannelStatusEnabled {
-					common.ApiErrorMsg(c, "请先启用要保留的密钥")
-					return
-				}
-				channel.Key = keys[0]
+				channel.Key = key
 				channel.ChannelInfo = model.ChannelInfo{MultiKeyMode: constant.MultiKeyModeRandom}
 				switchToSingle = true
 			}
