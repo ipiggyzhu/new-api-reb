@@ -287,6 +287,8 @@ const SENSITIVE_FORM_FIELDS = [
   'openai_organization',
   'other',
   'key_mode',
+  'multi_key_mode',
+  'multi_key_type',
   'param_override',
   'header_override',
   'settings',
@@ -807,13 +809,13 @@ export function ChannelMutateDrawer({
   // Converting a single-key channel splits the added keys by line, which a Codex
   // OAuth JSON or Vertex key cannot take, so the backend rejects both types
   const supportsKeyConversion = currentType !== 57 && currentType !== 41
-  const addModeOptions = useMemo(
-    () =>
-      supportsMultiKeyAddMode
-        ? ADD_MODE_OPTIONS
-        : ADD_MODE_OPTIONS.filter((option) => option.value === 'single'),
-    [supportsMultiKeyAddMode]
-  )
+  const addModeOptions = ADD_MODE_OPTIONS.filter(({ value }) => {
+    if (value === 'single') return true
+    if (isEditing) {
+      return value !== 'batch' && (isMultiKeyChannel || supportsKeyConversion)
+    }
+    return supportsMultiKeyAddMode
+  })
 
   const advancedCustomStats = useMemo(
     () => getAdvancedCustomStats(currentAdvancedCustom),
@@ -1563,7 +1565,7 @@ export function ChannelMutateDrawer({
   const channelMutation = useChannelMutateForm({
     currentRow,
     isEditing,
-    isMultiKeyChannel,
+    channelInfo: channelData?.data?.channel_info,
     onSuccess: handleSuccess,
     confirmKeyEnvironmentShortage,
   })
@@ -2816,51 +2818,49 @@ export function ChannelMutateDrawer({
                             )}
 
                             <ChannelAuthSection>
-                              {!isEditing && (
-                                <FormField
-                                  control={form.control}
-                                  name='multi_key_mode'
-                                  render={({ field }) => (
-                                    <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                      <FormLabel className='text-muted-foreground text-xs font-medium'>
-                                        {t('Add Mode')}
-                                      </FormLabel>
-                                      <Select
-                                        items={addModeOptions.map((option) => ({
-                                          value: option.value,
-                                          label: t(option.label),
-                                        }))}
-                                        onValueChange={field.onChange}
-                                        value={field.value}
-                                      >
-                                        <FormControl>
-                                          <SelectTrigger
-                                            size='sm'
-                                            className='w-full sm:w-[28rem]'
-                                          >
-                                            <SelectValue />
-                                          </SelectTrigger>
-                                        </FormControl>
-                                        <SelectContent
-                                          alignItemWithTrigger={false}
+                              <FormField
+                                control={form.control}
+                                name='multi_key_mode'
+                                render={({ field }) => (
+                                  <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                    <FormLabel className='text-muted-foreground text-xs font-medium'>
+                                      {isEditing ? t('Mode') : t('Add Mode')}
+                                    </FormLabel>
+                                    <Select
+                                      items={addModeOptions.map((option) => ({
+                                        value: option.value,
+                                        label: t(option.label),
+                                      }))}
+                                      onValueChange={field.onChange}
+                                      value={field.value}
+                                    >
+                                      <FormControl>
+                                        <SelectTrigger
+                                          size='sm'
+                                          className='w-full sm:w-[28rem]'
                                         >
-                                          <SelectGroup>
-                                            {addModeOptions.map((option) => (
-                                              <SelectItem
-                                                key={option.value}
-                                                value={option.value}
-                                              >
-                                                {t(option.label)}
-                                              </SelectItem>
-                                            ))}
-                                          </SelectGroup>
-                                        </SelectContent>
-                                      </Select>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              )}
+                                          <SelectValue />
+                                        </SelectTrigger>
+                                      </FormControl>
+                                      <SelectContent
+                                        alignItemWithTrigger={false}
+                                      >
+                                        <SelectGroup>
+                                          {addModeOptions.map((option) => (
+                                            <SelectItem
+                                              key={option.value}
+                                              value={option.value}
+                                            >
+                                              {t(option.label)}
+                                            </SelectItem>
+                                          ))}
+                                        </SelectGroup>
+                                      </SelectContent>
+                                    </Select>
+                                    <FormMessage />
+                                  </FormItem>
+                                )}
+                              />
 
                               <FormField
                                 control={form.control}
@@ -2871,7 +2871,7 @@ export function ChannelMutateDrawer({
                                   const convertsToMultiKey =
                                     isEditing &&
                                     !isMultiKeyChannel &&
-                                    keyMode === 'append'
+                                    multiKeyMode === 'multi_to_single'
                                   let keyPlaceholder = t(
                                     getKeyPromptForType(currentType)
                                   )
@@ -2923,7 +2923,7 @@ export function ChannelMutateDrawer({
                                   const trimmedKey = field.value.trim()
                                   const replacesWithMultipleKeys =
                                     !isMultiKeyChannel &&
-                                    keyMode === 'replace' &&
+                                    multiKeyMode === 'single' &&
                                     !trimmedKey.startsWith('{') &&
                                     !trimmedKey.startsWith('[') &&
                                     trimmedKey
@@ -2951,20 +2951,18 @@ export function ChannelMutateDrawer({
                                         {t(
                                           'Enter new key to update, or leave empty to keep current key'
                                         )}
-                                        {isMultiKeyChannel && (
-                                          <span className='text-warning mt-1 block'>
-                                            {keyModeDescription}
-                                          </span>
-                                        )}
+                                        {isMultiKeyChannel &&
+                                          multiKeyMode ===
+                                            'multi_to_single' && (
+                                            <span className='text-warning mt-1 block'>
+                                              {keyModeDescription}
+                                            </span>
+                                          )}
                                         {replacesWithMultipleKeys && (
                                           <span className='text-warning mt-1 block'>
-                                            {supportsKeyConversion
-                                              ? t(
-                                                  'These lines will be saved as one key; to add them separately, choose "Append keys (convert to multi-key)".'
-                                                )
-                                              : t(
-                                                  'These lines will be saved as one key.'
-                                                )}
+                                            {t(
+                                              'These lines will be saved as one key.'
+                                            )}
                                           </span>
                                         )}
                                       </>
@@ -3116,39 +3114,23 @@ export function ChannelMutateDrawer({
                               )}
 
                               {isEditing &&
-                                (isMultiKeyChannel ||
-                                  supportsKeyConversion) && (
+                                isMultiKeyChannel &&
+                                multiKeyMode === 'multi_to_single' &&
+                                !!currentKey.trim() && (
                                   <FormField
                                     control={form.control}
                                     name='key_mode'
                                     render={({ field }) => {
-                                      const keyModeOptions = isMultiKeyChannel
-                                        ? [
-                                            {
-                                              value: 'append',
-                                              label: t(
-                                                'Append to existing keys'
-                                              ),
-                                            },
-                                            {
-                                              value: 'replace',
-                                              label: t(
-                                                'Replace all existing keys'
-                                              ),
-                                            },
-                                          ]
-                                        : [
-                                            {
-                                              value: 'replace',
-                                              label: t('Replace the key'),
-                                            },
-                                            {
-                                              value: 'append',
-                                              label: t(
-                                                'Append keys (convert to multi-key)'
-                                              ),
-                                            },
-                                          ]
+                                      const keyModeOptions = [
+                                        {
+                                          value: 'append',
+                                          label: t('Append to existing keys'),
+                                        },
+                                        {
+                                          value: 'replace',
+                                          label: t('Replace all existing keys'),
+                                        },
+                                      ]
                                       return (
                                         <FormItem>
                                           <FormLabel>
@@ -3199,66 +3181,65 @@ export function ChannelMutateDrawer({
                                   />
                                 )}
 
-                              {!isEditing &&
-                                multiKeyMode === 'multi_to_single' && (
-                                  <FormField
-                                    control={form.control}
-                                    name='multi_key_type'
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>
-                                          {t('Multi-Key Strategy')}
-                                        </FormLabel>
-                                        <Select
-                                          items={[
-                                            {
-                                              value: 'random',
-                                              label: t('Random'),
-                                            },
-                                            {
-                                              value: 'polling',
-                                              label: t('Polling'),
-                                            },
-                                          ]}
-                                          onValueChange={field.onChange}
-                                          value={field.value}
+                              {multiKeyMode === 'multi_to_single' && (
+                                <FormField
+                                  control={form.control}
+                                  name='multi_key_type'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('Multi-Key Strategy')}
+                                      </FormLabel>
+                                      <Select
+                                        items={[
+                                          {
+                                            value: 'random',
+                                            label: t('Random'),
+                                          },
+                                          {
+                                            value: 'polling',
+                                            label: t('Polling'),
+                                          },
+                                        ]}
+                                        onValueChange={field.onChange}
+                                        value={field.value}
+                                      >
+                                        <FormControl>
+                                          <SelectTrigger>
+                                            <SelectValue />
+                                          </SelectTrigger>
+                                        </FormControl>
+                                        <SelectContent
+                                          alignItemWithTrigger={false}
                                         >
-                                          <FormControl>
-                                            <SelectTrigger>
-                                              <SelectValue />
-                                            </SelectTrigger>
-                                          </FormControl>
-                                          <SelectContent
-                                            alignItemWithTrigger={false}
-                                          >
-                                            <SelectGroup>
-                                              <SelectItem value='random'>
-                                                {t('Random')}
-                                              </SelectItem>
-                                              <SelectItem value='polling'>
-                                                {t('Polling')}
-                                              </SelectItem>
-                                            </SelectGroup>
-                                          </SelectContent>
-                                        </Select>
-                                        <FormDescription>
-                                          {multiKeyType === 'polling' ? (
-                                            <span className='text-warning'>
-                                              {t(
-                                                'Polling mode requires Redis and memory cache, otherwise performance will be significantly degraded'
-                                              )}
-                                            </span>
-                                          ) : (
-                                            t(
-                                              'Randomly select a key from the pool for each request'
-                                            )
-                                          )}
-                                        </FormDescription>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-                                )}
+                                          <SelectGroup>
+                                            <SelectItem value='random'>
+                                              {t('Random')}
+                                            </SelectItem>
+                                            <SelectItem value='polling'>
+                                              {t('Polling')}
+                                            </SelectItem>
+                                          </SelectGroup>
+                                        </SelectContent>
+                                      </Select>
+                                      <FormDescription>
+                                        {multiKeyType === 'polling' ? (
+                                          <span className='text-warning'>
+                                            {t(
+                                              'Polling mode requires Redis and memory cache, otherwise performance will be significantly degraded'
+                                            )}
+                                          </span>
+                                        ) : (
+                                          t(
+                                            'Randomly select a key from the pool for each request'
+                                          )
+                                        )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
                             </ChannelAuthSection>
                           </fieldset>
                         </div>

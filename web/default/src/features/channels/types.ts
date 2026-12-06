@@ -115,6 +115,13 @@ export const channelSchema = z.object({
 
 export type Channel = z.infer<typeof channelSchema>
 
+export type UpdateChannelRequest = Partial<Channel> & {
+  mode?: 'single' | 'multi_to_single'
+  multi_key_mode?: 'random' | 'polling'
+  key_mode?: 'append' | 'replace'
+  allow_unassigned?: boolean
+}
+
 // ============================================================================
 // Channel Settings Types
 // ============================================================================

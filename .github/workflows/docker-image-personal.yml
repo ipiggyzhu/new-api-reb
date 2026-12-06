@@ -63,6 +63,8 @@ jobs:
       - name: Write VERSION
         # The Dockerfile reads this file twice: once for the frontend bundle's
         # displayed version and once for the -ldflags stamp on the Go binary.
+        # Same-version hotfixes keep the checked-in VERSION, not the image tag.
+        if: ${{ github.ref_type != 'branch' || !contains(github.event.head_commit.message, '[keep-version]') }}
         run: echo "${{ steps.meta.outputs.version }}" > VERSION
 
       - name: Set up Docker Buildx

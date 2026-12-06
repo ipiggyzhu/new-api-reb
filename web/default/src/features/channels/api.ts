@@ -35,6 +35,7 @@ import type {
   CopyChannelResponse,
   FetchModelsResponse,
   GetChannelResponse,
+  UpdateChannelRequest,
   GetChannelsParams,
   GetChannelsResponse,
   MultiKeyManageParams,
@@ -177,7 +178,7 @@ export async function createChannel(
  */
 export async function updateChannel(
   id: number,
-  data: Partial<Channel> & { allow_unassigned?: boolean }
+  data: UpdateChannelRequest
 ): Promise<{ success: boolean; message?: string; data?: Channel }> {
   const res = await api.put(
     '/api/channel/',

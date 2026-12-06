@@ -581,11 +581,7 @@ func validateChannel(channel *model.Channel, isAdd bool, previous *model.Channel
 	if _, err := service.ResolveCLIVersionProfile(setting.CLIVersionProfile, setting.SyntheticClientHeadersProfile, setting.TLSFingerprint, setting.WebsocketTransport, setting.KeyEnvironments); err != nil {
 		return err
 	}
-	isMultiKey := channel.ChannelInfo.IsMultiKey
-	if previous != nil {
-		isMultiKey = previous.ChannelInfo.IsMultiKey
-	}
-	if err := validateKeyEnvironmentSettings(channel, isMultiKey, previous); err != nil {
+	if err := validateKeyEnvironmentSettings(channel, channel.ChannelInfo.IsMultiKey, previous); err != nil {
 		return err
 	}
 
@@ -1038,6 +1034,7 @@ func DeleteChannelBatch(c *gin.Context) {
 
 type PatchChannel struct {
 	model.Channel
+	Mode         *string `json:"mode"` // single or multi_to_single; batch is create-only
 	MultiKeyMode *string `json:"multi_key_mode"`
 	KeyMode      *string `json:"key_mode"` // 多key模式下密钥覆盖或者追加
 	// AllowUnassigned confirms leaving keys without a version; see AddChannelRequest.
@@ -1091,15 +1088,6 @@ func UpdateChannel(c *gin.Context) {
 		})
 		return
 	}
-	// 使用统一的校验函数
-	if err := validateChannel(&channel.Channel, false, originChannel); err != nil {
-		c.JSON(http.StatusOK, gin.H{
-			"success": false,
-			"message": err.Error(),
-		})
-		return
-	}
-
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
 
@@ -1109,13 +1097,70 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 
-	// If the request explicitly specifies a new MultiKeyMode, apply it on top of the original info.
-	if channel.MultiKeyMode != nil && *channel.MultiKeyMode != "" {
-		channel.ChannelInfo.MultiKeyMode = constant.MultiKeyMode(*channel.MultiKeyMode)
+	switchToSingle := false
+	if channel.Mode != nil {
+		switch *channel.Mode {
+		case "single":
+			if channel.KeyMode != nil || channel.MultiKeyMode != nil {
+				common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+				return
+			}
+			if originChannel.ChannelInfo.IsMultiKey {
+				keys := originChannel.GetKeys()
+				if len(keys) != 1 || strings.TrimSpace(keys[0]) == "" || channel.Key != "" {
+					common.ApiErrorMsg(c, "请先在多密钥管理中只保留一把要使用的密钥，再单独切换为单密钥")
+					return
+				}
+				if status, exists := originChannel.ChannelInfo.MultiKeyStatusList[0]; exists && status != common.ChannelStatusEnabled {
+					common.ApiErrorMsg(c, "请先启用要保留的密钥")
+					return
+				}
+				channel.Key = keys[0]
+				channel.ChannelInfo = model.ChannelInfo{MultiKeyMode: constant.MultiKeyModeRandom}
+				switchToSingle = true
+			}
+		case "multi_to_single":
+			if !originChannel.ChannelInfo.IsMultiKey {
+				key := originChannel.Key
+				if originChannel.Type == constant.ChannelTypeCodex || originChannel.Type == constant.ChannelTypeVertexAi ||
+					channel.Type == constant.ChannelTypeCodex || channel.Type == constant.ChannelTypeVertexAi ||
+					strings.TrimSpace(key) == "" || strings.ContainsAny(key, "\r\n") || strings.HasPrefix(strings.TrimSpace(key), "[") {
+					common.ApiErrorMsg(c, "该渠道的现有凭证不能按行转换为多密钥")
+					return
+				}
+				if channel.Key != "" && (channel.KeyMode == nil || *channel.KeyMode != "append") {
+					common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+					return
+				}
+				channel.ChannelInfo.IsMultiKey = true
+				channel.ChannelInfo.MultiKeyOriginFingerprint = model.KeyFingerprint(key)
+				channel.ChannelInfo.MultiKeyMode = constant.MultiKeyModeRandom
+			}
+		default:
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+	}
+	if channel.MultiKeyMode != nil {
+		mode := constant.MultiKeyMode(*channel.MultiKeyMode)
+		if (mode != constant.MultiKeyModeRandom && mode != constant.MultiKeyModePolling) ||
+			(!channel.ChannelInfo.IsMultiKey && (channel.KeyMode == nil || *channel.KeyMode != "append" || channel.Key == "")) {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
+		channel.ChannelInfo.MultiKeyMode = mode
+	}
+	if err := validateChannel(&channel.Channel, false, originChannel); err != nil {
+		common.ApiError(c, err)
+		return
 	}
 
 	// 处理多key模式下的密钥追加/覆盖逻辑
-	if channel.KeyMode != nil && channel.ChannelInfo.IsMultiKey {
+	if channel.KeyMode != nil && *channel.KeyMode != "append" && *channel.KeyMode != "replace" {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if channel.KeyMode != nil && channel.ChannelInfo.IsMultiKey && channel.Key != "" {
 		switch *channel.KeyMode {
 		case "append":
 			// 追加模式：将新密钥添加到现有密钥列表
@@ -1279,7 +1324,7 @@ func UpdateChannel(c *gin.Context) {
 	// 覆盖多密钥渠道的密钥时，按序号存的启用状态、禁用原因和时间要跟着密钥走：
 	// 仍在新列表里的密钥保留原状态，新密钥从启用开始，不继承旧列表同一序号的状态。
 	// 重复的密钥按出现的先后一一对应。
-	if originChannel.ChannelInfo.IsMultiKey && channel.Key != "" && (channel.KeyMode == nil || *channel.KeyMode != "append") {
+	if channel.ChannelInfo.IsMultiKey && originChannel.ChannelInfo.IsMultiKey && channel.Key != "" && (channel.KeyMode == nil || *channel.KeyMode != "append") {
 		oldIndexes := make(map[string][]int)
 		for i, key := range originChannel.GetKeys() {
 			oldIndexes[strings.TrimSpace(key)] = append(oldIndexes[strings.TrimSpace(key)], i)
@@ -1333,7 +1378,13 @@ func UpdateChannel(c *gin.Context) {
 		return
 	}
 	keysChanged := channel.Key != "" && channel.Key != originChannel.Key
-	err = channel.UpdateWith(keyEnvironmentSaveHook(channel.AllowUnassigned, keysChanged))
+	hook := keyEnvironmentSaveHook(channel.AllowUnassigned, keysChanged)
+	if switchToSingle {
+		hook = func(tx *gorm.DB, saved *model.Channel) error {
+			return model.ReplaceChannelKeyEnvironmentRows(tx, saved.Id, nil)
+		}
+	}
+	err = channel.UpdateWith(hook)
 	unlock()
 	if err != nil {
 		if respondKeyEnvironmentError(c, err) {
@@ -1346,6 +1397,9 @@ func UpdateChannel(c *gin.Context) {
 	service.ResetProxyClientCache()
 	// 记录变更的字段名（语言无关的字段标识），密钥仅记录"已更换"绝不记录内容。
 	changedFields := make([]string, 0)
+	if originChannel.ChannelInfo.IsMultiKey != channel.ChannelInfo.IsMultiKey || originChannel.ChannelInfo.MultiKeyMode != channel.ChannelInfo.MultiKeyMode {
+		changedFields = append(changedFields, "channel_info")
+	}
 	if channel.Models != originChannel.Models {
 		changedFields = append(changedFields, "models")
 	}

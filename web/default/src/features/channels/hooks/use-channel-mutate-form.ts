@@ -30,6 +30,7 @@ import { useAuthStore } from '@/stores/auth-store'
 import { createChannel, updateChannel } from '../api'
 import { ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
+  channelKeyModeMatches,
   transformFormDataToCreatePayload,
   transformFormDataToUpdatePayload,
   type ChannelFormValues,
@@ -38,12 +39,12 @@ import {
   saveWithKeyEnvironmentConsent,
   type KeyEnvironmentShortage,
 } from '../lib/channel-key-environment'
-import type { Channel } from '../types'
+import type { Channel, ChannelInfo } from '../types'
 
 type UseChannelMutateFormParams = {
   currentRow?: Channel | null
   isEditing: boolean
-  isMultiKeyChannel: boolean
+  channelInfo?: ChannelInfo
   onSuccess: () => void
   /**
    * Asks the admin to save independent key environments that leave keys
@@ -105,9 +106,11 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
     allowUnassigned: boolean
   ): Promise<string> => {
     if (props.isEditing && props.currentRow) {
+      if (!props.channelInfo) throw new Error(t(ERROR_MESSAGES.UPDATE_FAILED))
       const payload = transformFormDataToUpdatePayload(
         data,
-        props.currentRow.id
+        props.currentRow.id,
+        canEditSensitive ? props.channelInfo : undefined
       )
       if (!data.key?.trim()) {
         delete payload.key
@@ -117,25 +120,15 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
           delete payload[field]
         }
       }
-      const payloadWithKeyMode =
-        canEditSensitive &&
-        data.key?.trim() &&
-        data.key_mode &&
-        (props.isMultiKeyChannel || data.key_mode === 'append')
-          ? {
-              ...payload,
-              key_mode: data.key_mode,
-            }
-          : payload
-
       const response = await updateChannel(
         props.currentRow.id,
-        allowUnassigned
-          ? { ...payloadWithKeyMode, allow_unassigned: true }
-          : payloadWithKeyMode
+        allowUnassigned ? { ...payload, allow_unassigned: true } : payload
       )
       if (!response.success) {
         throw new Error(response.message || t(ERROR_MESSAGES.UPDATE_FAILED))
+      }
+      if (!channelKeyModeMatches(payload, response.data?.channel_info)) {
+        throw new Error(t(ERROR_MESSAGES.UPDATE_FAILED))
       }
       return SUCCESS_MESSAGES.UPDATED
     }

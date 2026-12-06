@@ -28,6 +28,76 @@ func callChannelAdminAPI(t *testing.T, handler gin.HandlerFunc, role int, method
 	return decodeAPIResponse(t, recorder)
 }
 
+func TestUpdateChannelKeySelection(t *testing.T) {
+	f := newUpstreamValidationFixture(t)
+	for i, tc := range []struct {
+		name, keys      string
+		multi, disabled bool
+		patch           map[string]any
+		role            int
+		ok, wantMulti   bool
+		wantMode        constant.MultiKeyMode
+	}{
+		{"convert without retyping", "fixture-a", false, false, map[string]any{"mode": "multi_to_single", "multi_key_mode": "polling"}, common.RoleRootUser, true, true, constant.MultiKeyModePolling},
+		{"switch strategy only", "a\nb", true, false, map[string]any{"multi_key_mode": "polling"}, common.RoleRootUser, true, true, constant.MultiKeyModePolling},
+		{"keep sole key", "a", true, false, map[string]any{"mode": "single"}, common.RoleRootUser, true, false, constant.MultiKeyModeRandom},
+		{"never discard other keys", "a\nb", true, false, map[string]any{"mode": "single"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"never reactivate disabled key", "a", true, true, map[string]any{"mode": "single"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"never split multiline credential", "a\nb", false, false, map[string]any{"mode": "multi_to_single"}, common.RoleRootUser, false, false, constant.MultiKeyModeRandom},
+		{"unsupported edit mode", "a", false, false, map[string]any{"mode": "batch"}, common.RoleRootUser, false, false, constant.MultiKeyModeRandom},
+		{"unsupported strategy", "a", true, false, map[string]any{"multi_key_mode": "unknown"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"single does not rotate", "a", false, false, map[string]any{"multi_key_mode": "polling"}, common.RoleRootUser, false, false, constant.MultiKeyModeRandom},
+		{"no conflicting fields", "a", true, false, map[string]any{"mode": "single", "multi_key_mode": "random"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"single conversion cannot replace the saved key", "a", true, false, map[string]any{"mode": "single", "key": "b"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"pool conversion cannot overwrite the saved key", "a", false, false, map[string]any{"mode": "multi_to_single", "key": "b"}, common.RoleRootUser, false, false, constant.MultiKeyModeRandom},
+		{"unsupported key write operation", "a", true, false, map[string]any{"key_mode": "unknown", "key": "b"}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"environments must be off before switching to single", "a", true, false, map[string]any{"mode": "single", "setting": `{"synthetic_client_headers_profile":"codex","key_environments":true}`}, common.RoleRootUser, false, true, constant.MultiKeyModeRandom},
+		{"conversion requires sensitive write", "a", true, false, map[string]any{"mode": "single"}, common.RoleAdminUser, false, true, constant.MultiKeyModeRandom},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := model.ChannelInfo{IsMultiKey: tc.multi, MultiKeyMode: constant.MultiKeyModeRandom}
+			if tc.multi {
+				info.MultiKeySize = len(strings.Split(tc.keys, "\n"))
+			}
+			if tc.disabled {
+				info.MultiKeyStatusList = map[int]int{0: common.ChannelStatusManuallyDisabled}
+			}
+			ch := model.Channel{Id: 80 + i, Type: constant.ChannelTypeOpenAI, Name: "mode", Group: "default", Models: "model", Key: tc.keys, Status: common.ChannelStatusEnabled, ChannelInfo: info}
+			require.NoError(t, f.db.Create(&ch).Error)
+			if tc.multi {
+				require.NoError(t, f.db.Create(&model.ChannelKeyEnvironment{ChannelId: ch.Id, KeyTag: model.ChannelKeyTag(tc.name)}).Error)
+			}
+			tc.patch["id"] = ch.Id
+			res := callChannelAdminAPI(t, UpdateChannel, tc.role, http.MethodPut, tc.patch)
+			assert.Equal(t, tc.ok, res.Success, res.Message)
+			stored, err := model.GetChannelById(ch.Id, true)
+			require.NoError(t, err)
+			assert.Equal(t, tc.keys, stored.Key)
+			assert.Equal(t, tc.wantMulti, stored.ChannelInfo.IsMultiKey)
+			assert.Equal(t, tc.wantMode, stored.ChannelInfo.MultiKeyMode)
+			if tc.ok && !tc.wantMulti {
+				assert.Zero(t, stored.ChannelInfo.MultiKeySize)
+			}
+			if tc.multi {
+				rows, err := model.LoadChannelKeyEnvironmentRows(f.db, ch.Id)
+				require.NoError(t, err)
+				if tc.wantMulti {
+					assert.Len(t, rows, 1)
+				} else {
+					assert.Empty(t, rows)
+				}
+			}
+			if tc.ok && tc.multi && tc.wantMode == constant.MultiKeyModePolling {
+				for _, want := range []string{"a", "b", "a"} {
+					key, _, err := stored.GetNextEnabledKey("")
+					require.Nil(t, err)
+					assert.Equal(t, want, key)
+				}
+			}
+		})
+	}
+}
+
 // Appending keys to a single-key channel turns it multi-key: the key it had
 // stays first and keeps the identity the channel always had, and each pasted
 // key joins once. Channel types whose key is one JSON credential cannot be

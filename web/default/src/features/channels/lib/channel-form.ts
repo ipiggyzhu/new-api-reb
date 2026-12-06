@@ -29,7 +29,7 @@ import {
   UPSTREAM_KEEPALIVE_MIN_ACTIVE_WINDOW_MINUTES,
   UPSTREAM_KEEPALIVE_MIN_INTERVAL_MINUTES,
 } from '../constants'
-import type { Channel } from '../types'
+import type { Channel, ChannelInfo, UpdateChannelRequest } from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -711,7 +711,9 @@ export function transformChannelToFormDefaults(
     header_override: channel.header_override || '',
     settings: channel.settings || '{}',
     other: channel.other || '',
-    multi_key_mode: 'single',
+    multi_key_mode: channel.channel_info.is_multi_key
+      ? 'multi_to_single'
+      : 'single',
     multi_key_type: channel.channel_info.multi_key_mode || 'random',
     batch_add_set_key_prefix_2_name: false,
     // Multi-key channels append by default; a single-key channel keeps replacing
@@ -971,6 +973,20 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   return JSON.stringify(settingsObj)
 }
 
+// Older gateways may acknowledge a mode field they ignored.
+export function channelKeyModeMatches(
+  request: UpdateChannelRequest,
+  saved?: ChannelInfo
+): boolean {
+  return (
+    (request.mode === undefined ||
+      saved?.is_multi_key === (request.mode === 'multi_to_single')) &&
+    (request.multi_key_mode === undefined ||
+      (saved?.is_multi_key === true &&
+        saved.multi_key_mode === request.multi_key_mode))
+  )
+}
+
 function normalizeBaseUrl(value: string | undefined): string {
   return String(value || '')
     .trim()
@@ -1035,9 +1051,10 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
  */
 export function transformFormDataToUpdatePayload(
   formData: ChannelFormValues,
-  channelId: number
-): Partial<Channel> {
-  const payload: Partial<Channel> = {
+  channelId: number,
+  original?: ChannelInfo
+): UpdateChannelRequest {
+  const payload: UpdateChannelRequest = {
     id: channelId,
     name: formData.name,
     type: formData.type,
@@ -1064,6 +1081,23 @@ export function transformFormDataToUpdatePayload(
   // Only include key if it was changed (not empty)
   if (formData.key && formData.key.trim()) {
     payload.key = formData.key
+  }
+
+  if (original) {
+    const multi = formData.multi_key_mode === 'multi_to_single'
+    if (multi !== original.is_multi_key) {
+      payload.mode = multi ? 'multi_to_single' : 'single'
+    }
+    if (
+      multi &&
+      (!original.is_multi_key ||
+        original.multi_key_mode !== formData.multi_key_type)
+    ) {
+      payload.multi_key_mode = formData.multi_key_type
+    }
+    if (multi && payload.key) {
+      payload.key_mode = original.is_multi_key ? formData.key_mode : 'append'
+    }
   }
 
   // Clean up empty strings to null for optional fields
